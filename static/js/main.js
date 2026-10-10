@@ -163,107 +163,40 @@ function toggleSidebar(forceState) {
 window.toggleSidebar = toggleSidebar;
 
 function sp(p) {
-  closeDeepDive();
-  toggleSidebar(false);
-  const inner = document.querySelector('.canvas-body-inner');
-  if (inner && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    inner.classList.add('is-transitioning');
-    setTimeout(() => {
-      _executeSp(p);
-      inner.classList.remove('is-transitioning');
-    }, 80);
-  } else {
-    _executeSp(p);
-  }
+  if (window.CreatorWorkspace && !CreatorWorkspace.beforeNavigate()) return;
+  closeDeepDive(); toggleSidebar(false); _executeSp(p);
 }
-
 function _executeSp(p) {
-  document.querySelectorAll('.page').forEach(x => x.classList.remove('on'));
-  document.querySelectorAll('.sb-nav-item').forEach(x => x.classList.remove('active'));
-  document.querySelectorAll('.m-nav-item').forEach(x => x.classList.remove('on'));
-  document.querySelectorAll('.mobile-tab').forEach(x => {
-    x.classList.remove('active');
-    x.classList.remove('on');
+  const aliases = { topics:'radar', ideas:'radar', home:'dash', plan:'studio', search:'channels' };
+  p = aliases[p] || p;
+  if (!['dash','radar','studio','channels','brief','updates','settings','help'].includes(p)) p='dash';
+  const previous = document.querySelector('.page.on')?.id;
+  document.querySelectorAll('.page').forEach(el => el.classList.toggle('on',el.id==='page-'+p));
+  document.querySelectorAll('.sb-nav-item,.mobile-tab').forEach(el => {
+    const active = el.id === 'sb-nav-'+(p==='brief'?'studio':p) || el.id === 'm-tab-'+(p==='brief'?'studio':p);
+    el.classList.toggle('active',active);el.classList.toggle('on',active);
+    if(active)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');
   });
-
-  const pageEl = document.getElementById('page-' + p);
-  const sbItem = document.getElementById('sb-nav-' + p);
-  const mLinkEl = document.getElementById('m-nav-' + p);
-  const mTabEl = document.getElementById('m-tab-' + p);
-  const crumbEl = document.getElementById('crumbCurrent');
-
-  const titles = {
-    dash: 'Overview',
-    channels: 'Competitors',
-    radar: 'Topic Opportunities',
-    studio: 'Creator Studio',
-    search: 'Channel Search'
-  };
-
-  if (pageEl) pageEl.classList.add('on');
-  if (sbItem) sbItem.classList.add('active');
-  if (mLinkEl) mLinkEl.classList.add('on');
-  if (mTabEl) {
-    mTabEl.classList.add('active');
-    mTabEl.classList.add('on');
-  }
-  if (crumbEl) crumbEl.textContent = titles[p] || 'Overview';
-
-  renderTabSkeleton(p);
-
-  if (p === 'dash') {
-    renderDash().then(() => {
-      const el = document.getElementById('dashMain');
-      if (el) el.classList.add('view-content-ready');
-    }).catch(() => {});
-  }
-  if (p === 'channels') {
-    renderChannels().then(() => {
-      const el = document.getElementById('chTbl');
-      if (el) el.classList.add('view-content-ready');
-    }).catch(() => {});
-  }
-  if (p === 'radar') {
-    if (typeof renderTopicRadarPage === 'function') {
-      renderTopicRadarPage();
-      const el = document.getElementById('radarMain');
-      if (el) el.classList.add('view-content-ready');
-    } else if (typeof renderTopicRadar === 'function') {
-      renderTopicRadar('radarMain');
-      const el = document.getElementById('radarMain');
-      if (el) el.classList.add('view-content-ready');
-    }
-  }
-  if (p === 'studio') {
-    renderStudio();
-    const el = document.getElementById('studioMain');
-    if (el) el.classList.add('view-content-ready');
-  }
-  if (p === 'search') {
-    setTimeout(() => document.getElementById('srInput')?.focus(), 50);
-  }
-
-  if (typeof updateSidebarChannelPill === 'function') updateSidebarChannelPill();
-  if (window.lucide && typeof lucide.createIcons === 'function') {
-    setTimeout(() => lucide.createIcons(), 20);
-  }
-  serializeStateToHash();
-  const canvasBody = document.getElementById('canvasBody');
-  if (canvasBody) canvasBody.scrollTo({ top: 0, behavior: 'instant' });
+  document.getElementById('crumbCurrent').textContent=CreatorWorkspace.pageTitles[p];
+  CreatorWorkspace.render(p).catch(err=>toast(err.message,'e'));
+  updateSidebarChannelPill();renderCompareTray();serializeStateToHash();
+  if(previous!=='page-'+p){document.getElementById('canvasBody')?.scrollTo({top:0});const title=document.querySelector('#page-'+p+' h1');if(title){title.setAttribute('tabindex','-1');title.focus({preventScroll:true});}}
 }
+
 
 function updateSidebarChannelPill() {
-  const primary = all.find(c => c.is_primary) || all[0];
+  const primary = all.find(c => c.is_primary);
   const avatarEl = document.getElementById('sbChAvatar');
   const nameEl = document.getElementById('sbChName');
   const subsEl = document.getElementById('sbChSubs');
   const badgeEl = document.getElementById('sbBadge');
 
-  if (badgeEl) badgeEl.textContent = all.length;
+  if (badgeEl) badgeEl.textContent = all.filter(c => !c.is_primary).length;
 
   if (!primary) {
-    if (nameEl) nameEl.textContent = 'No Channel Tracked';
-    if (subsEl) subsEl.textContent = 'Click to add';
+    if (nameEl) nameEl.textContent = 'Choose your channel';
+    if (subsEl) subsEl.textContent = 'Research mode';
+    if (avatarEl) avatarEl.innerHTML = '<i data-lucide="user"></i>';
     return;
   }
 
@@ -273,18 +206,13 @@ function updateSidebarChannelPill() {
       : (primary.name || '?')[0].toUpperCase();
   }
   if (nameEl) nameEl.textContent = primary.name || 'Primary Channel';
-  if (subsEl) subsEl.textContent = (primary.subscribers || '0') + ' subs';
+  if (subsEl) subsEl.textContent = (primary.subscribers || Format.count(primary.subscribers_raw)) + ' subscribers';
 }
 
-function toggleChannelPicker(e) {
-  if (e) e.stopPropagation();
-  const primary = all.find(c => c.is_primary) || all[0];
-  if (primary) {
-    openDeepDive(primary.id, 'overview');
-  } else {
-    sp('channels');
-  }
+function toggleChannelPicker(event) {
+  event?.stopPropagation(); sp('channels');
 }
+
 
 function setDensity(mode) {
   appDensity = mode;
@@ -377,7 +305,7 @@ function renderNavOverflow() {
     <div class="nav-overflow-div"></div>
     <button class="nav-overflow-item" role="menuitem" onclick="closeNavOverflow();openSettingsModal()">
       <span class="msi">settings</span>
-      <span>Settings & Control Room</span>
+      <span>Settings</span>
     </button>`;
 
   // Setup keyboard accessibility for overflow menu
@@ -489,58 +417,16 @@ function renderDataHealthPopover() {
 
 /* ── 05. Compare Tray Engine ──────────────────────────────────────────────── */
 function renderCompareTray() {
-  const sidebarPill = document.getElementById('sidebarComparePill');
-  const sbText = document.getElementById('sbCompareText');
-  if (sidebarPill && sbText) {
-    if (compareSet.length > 0) {
-      sidebarPill.style.display = 'flex';
-      sbText.textContent = `Compare (${compareSet.length})`;
-    } else {
-      sidebarPill.style.display = 'none';
-    }
-  }
-
-  const chipsEl = document.getElementById('compareTrayChips');
-  const popoverList = document.getElementById('comparePopoverList');
-  const compareNowWrap = document.getElementById('compareNowWrap');
-  if (!chipsEl) return;
-
-  const me = all.find(c => c.is_primary);
-  const primaryId = me ? me.id : (all[0]?.id || null);
-
-  const currentSet = new Set(compareSet);
-  if (primaryId) currentSet.add(primaryId);
-
-  const displayChannels = all.filter(c => currentSet.has(c.id)).slice(0, 5);
-
-  chipsEl.innerHTML = displayChannels.map(ch => {
-    const isMe = ch.is_primary;
-    const col = colorOf(ch);
-    return `
-      <div class="compare-chip ${isMe ? 'chip-me' : ''}" onclick="toggleCompare('${esc(ch.id)}')">
-        <span class="dot" style="background:${col}"></span>
-        <span>${esc(ch.name.length > 8 ? ch.name.slice(0, 8) + '…' : ch.name)}</span>
-        ${!isMe ? '<span class="rm">✕</span>' : ''}
-      </div>`;
-  }).join('');
-
-  if (popoverList) {
-    popoverList.innerHTML = all.map(ch => {
-      const checked = currentSet.has(ch.id) ? 'checked' : '';
-      const isMe = ch.is_primary;
-      return `
-        <label class="compare-popover-item">
-          <input type="checkbox" ${checked} ${isMe ? 'disabled' : ''} onchange="toggleCompare('${esc(ch.id)}')">
-          <span style="color:${colorOf(ch)}">●</span>
-          <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ch.name)} ${isMe ? '(You)' : ''}</span>
-        </label>`;
-    }).join('');
-  }
-
-  if (compareNowWrap) {
-    compareNowWrap.style.display = displayChannels.length >= 2 ? 'block' : 'none';
-  }
+  const own=all.find(c=>c.is_primary), selected=new Set(compareSet);
+  if(own)selected.add(own.id);
+  const pill=document.getElementById('sidebarComparePill'), label=document.getElementById('sbCompareText');
+  if(pill)pill.style.display=compareSet.length?'flex':'none';
+  if(label)label.textContent=`Compare (${compareSet.length})`;
+  const list=document.getElementById('comparePopoverList');
+  if(list)list.innerHTML=all.map(ch=>`<label class="compare-popover-item"><input type="checkbox" ${selected.has(ch.id)?'checked':''} ${ch.is_primary?'disabled':''} onchange="toggleCompare('${esc(ch.id)}')"><span>${esc(ch.name)}${ch.is_primary?' (You)':''}</span></label>`).join('');
+  const now=document.getElementById('compareNowWrap');if(now)now.style.display=selected.size>=2?'block':'none';
 }
+
 
 function filterComparePopover(q) {
   const term = q.toLowerCase();
@@ -621,19 +507,16 @@ function renderCommandPalette(query) {
 
   const channels = all.filter(c => c.name.toLowerCase().includes(q) || (c.handle || '').toLowerCase().includes(q));
   const actions = [
-    { title: 'Go to Dashboard', icon: 'dashboard', action: () => sp('dash') },
-    { title: 'Go to My Channels', icon: 'subscriptions', action: () => sp('channels') },
-    { title: 'Go to Studio (Title Lab & Kanban)', icon: 'movie_filter', action: () => sp('studio') },
-    { title: 'Generate Intelligence Report (PDF / Markdown)', icon: 'description', action: () => openReportModal() },
-    { title: 'Toggle Compact / Comfortable Density', icon: 'view_compact', action: () => toggleDensity() },
-    { title: 'Data Health & Cache Inspector', icon: 'monitor_heart', action: () => toggleDataHealthPopover() },
-    { title: 'Copy Shareable Dashboard State Link', icon: 'share', action: () => copyShareLink() },
-    { title: 'My Channel Pulse & Achievements', icon: 'person', action: () => toggleMyPulse() },
-    { title: 'Settings & Control Room', icon: 'settings', action: () => openSettingsModal() },
-    { title: 'Search YouTube Channels', icon: 'search', action: () => sp('search') },
-    { title: 'Export Channels as CSV', icon: 'download', action: () => exportCSV() },
-    { title: 'Refresh All Data', icon: 'refresh', action: () => refreshAll() },
-    { title: 'Keyboard Shortcuts Cheat Sheet', icon: 'help', action: () => openShortcutsModal() },
+    {title:'Go to Home',icon:'home',action:()=>sp('dash')},
+    {title:'Find video ideas',icon:'lightbulb',action:()=>sp('radar')},
+    {title:'Go to My plan',icon:'movie',action:()=>sp('studio')},
+    {title:'Manage competitors',icon:'group',action:()=>sp('channels')},
+    {title:'Read updates',icon:'notifications',action:()=>sp('updates')},
+    {title:'Settings',icon:'settings',action:()=>sp('settings')},
+    {title:'Help',icon:'help',action:()=>sp('help')},
+    {title:'Export research evidence',icon:'description',action:()=>openReportModal()},
+    {title:'Export plan backup',icon:'download',action:()=>exportDataBackup()},
+    {title:'Update channel analysis',icon:'refresh',action:()=>refreshAll()}
   ].filter(a => a.title.toLowerCase().includes(q));
 
   cmdIndex = 0;
@@ -854,7 +737,7 @@ function scrollToSection(id) {
 
 /* ── 10. Global Shortcuts & Init ──────────────────────────────────────────── */
 document.addEventListener('keydown', e => {
-  if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') {
+  if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT') {
     if (e.key === 'Escape') {
       document.activeElement.blur();
     }
@@ -925,7 +808,6 @@ document.addEventListener('keydown', e => {
     closeSearchSuggestions();
     closeAddSuggestions();
     closeNavOverflow();
-    skipTour();
     document.getElementById('comparePopover')?.classList.remove('open');
     document.getElementById('bellPopover')?.classList.remove('open');
     document.getElementById('myPulsePopover')?.classList.remove('open');
@@ -969,44 +851,9 @@ document.addEventListener('click', e => {
   }
 });
 
-(async () => {
-  // Update OS-specific button text
-  const kbdChip = document.getElementById('topbarKbdLabel');
-  if (kbdChip) kbdChip.textContent = kbdShortcutText;
-  const sfHint = document.getElementById('sfKbdHint');
-  if (sfHint) sfHint.textContent = kbdShortcutText;
-
-  await fetchAll();
-  await loadAllSnapshots();
-  loadInboxItems();
-  checkAchievements();
-  checkStalenessBanner();
-  renderDash();
-
-  deserializeStateFromHash();
-
-  // Phase 6: Reactive AppState Event Subscriptions
-  window.addEventListener('appstate:selectedTopic', e => {
-    const topic = e.detail?.value;
-    if (topic && typeof openTitleLabWithTopic === 'function') {
-      openTitleLabWithTopic(topic);
-    }
-  });
-
-  window.addEventListener('appstate:filterQuery', e => {
-    const q = e.detail?.value || '';
-    if (typeof filterCompetitorGrid === 'function' && document.getElementById('benchTableBody')) {
-      filterCompetitorGrid(q);
-    }
-  });
-
-  // First run onboarding tour check
-  try {
-    if (!localStorage.getItem('yt_tour_completed')) {
-      setTimeout(() => startSpotlightTour(), 800);
-    }
-  } catch { }
-})();
+document.addEventListener('DOMContentLoaded', () => {
+  window.CreatorWorkspace.start().catch(err => toast(err.message || 'Workspace could not be opened', 'e'));
+});
 
 /* ── 11. Touch Ergonomics & Orientation Handlers (Phase 14) ───────────────── */
 let _touchTipTimer = null;

@@ -184,7 +184,7 @@ async function syncTitleIntelligenceAsync(title) {
       const scoreNumEl = document.getElementById('tlScoreNum');
       if (scoreNumEl && data.score) {
         // Smoothly blend AI verified score
-        scoreNumEl.title = `AI Verified Score: ${data.score}/100`;
+        scoreNumEl.title = `Editorial check: ${data.score}/100`;
       }
     }
   } catch (err) {
@@ -1127,44 +1127,7 @@ function openAddPipelineCardModal() {
 
 /* ── Auto-Publish Synchronizer ────────────────────────────────────────────── */
 function syncPipelineWithPublishedVideos() {
-  const primary = all.find(c => c.is_primary) || all[0];
-  if (!primary) return;
-  const en = _enrichCache[primary.id];
-  if (!en || !en.vids || !en.vids.length) return;
-
-  const now = Date.now();
-  let updated = false;
-
-  pipelineCards.forEach(card => {
-    if (card.stage === 'published') return;
-    const cardToks = new Set(topicTokens(card.title || ''));
-    if (!cardToks.size) return;
-
-    for (const v of en.vids) {
-      const vToks = new Set(topicTokens(v.title || ''));
-      let matches = 0;
-      cardToks.forEach(t => { if (vToks.has(t)) matches++; });
-      const ratio = matches / cardToks.size;
-
-      // Overlap >= 50%
-      if (ratio >= 0.5) {
-        card.stage = 'published';
-        card.actualViews = parseInt(v.view_count ?? v.views_raw ?? 0);
-        card.publishedUrl = v.url;
-        updated = true;
-        toast(`🚀 Pipeline Auto-Updated: '${esc(card.title)}' detected as published!`, 's');
-        break;
-      }
-    }
-  });
-
-  if (updated) {
-    savePipelineCards();
-    if (studioSubTab === 'pipeline') {
-      const p = document.getElementById('studioSubPanel');
-      if (p) p.innerHTML = renderStudioPipelineHtml();
-    }
-  }
+  // Publication is linked explicitly in the video brief; title overlap is not identity.
 }
 
 

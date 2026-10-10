@@ -9,6 +9,8 @@ import re
 import time
 import json
 import math
+import hashlib
+from intelligence import analyze_topics, channel_baselines, normalize_video, opportunity_metrics, review_title
 import importlib
 import urllib.request
 import urllib.error
@@ -163,7 +165,7 @@ def jaccard_similarity(query: str, title: str) -> float:
 
 # ── Supabase persistence helpers ─────────────────────────────────────────────
 
-def load_channels() -> list:
+def load_channels(strict=False) -> list:
     """Load all tracked channels from Supabase, ordered by added_at."""
     try:
         sb = get_sb()
@@ -171,6 +173,8 @@ def load_channels() -> list:
         return r.data or []
     except Exception as exc:
         print(f"[Supabase] load_channels failed: {exc}")
+        if strict:
+            raise RuntimeError("Tracked channels are temporarily unavailable") from exc
         return []
 
 
@@ -261,12 +265,30 @@ def fetch_full_channel(youtube, query=None, channel_id=None):
     Returns (data_dict, error_string).
     """
     if not channel_id:
-        sr = youtube.search().list(
-            part="snippet", q=query, type="channel", maxResults=1
-        ).execute()
-        if not sr.get("items"):
-            return None, "Channel not found"
-        channel_id = sr["items"][0]["snippet"]["channelId"]
+        query = str(query or "").strip()
+        if query.startswith(("https://", "http://")):
+            parsed = urllib.parse.urlparse(query)
+            if parsed.hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com"}:
+                return None, "Use a YouTube channel URL, name, or handle"
+            parts = parsed.path.strip("/").split("/")
+            if len(parts) >= 2 and parts[0] == "channel":
+                channel_id = parts[1]
+            elif parts and parts[0].startswith("@"):
+                query = parts[0]
+            elif len(parts) >= 2 and parts[0] in {"c", "user"}:
+                query = parts[1]
+            else:
+                return None, "Enter a channel URL rather than a video URL"
+        if not channel_id and query.startswith("@"):
+            match = youtube.channels().list(part="id", forHandle=query).execute()
+            if not match.get("items"):
+                return None, "Channel handle not found"
+            channel_id = match["items"][0]["id"]
+        if not channel_id:
+            sr = youtube.search().list(part="snippet", q=query, type="channel", maxResults=1).execute()
+            if not sr.get("items"):
+                return None, "Channel not found"
+            channel_id = sr["items"][0]["snippet"]["channelId"]
 
     cr = youtube.channels().list(
         part="snippet,statistics,contentDetails",
@@ -386,7 +408,7 @@ def fetch_recent_videos(youtube, channel_id: str, n: int = 6) -> list:
     return result
 
 
-def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
+def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500, return_metadata=False):
     """
     Fetch ALL videos for a channel (paginated, up to max_videos).
     Each page = 1 playlistItems.list + 1 videos.list = 2 units/page.
@@ -394,7 +416,7 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
     """
     cr = youtube.channels().list(part="contentDetails", id=channel_id).execute()
     if not cr.get("items"):
-        return []
+        return {"videos": [], "complete": False} if return_metadata else []
     uploads_pid = cr["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
 
     all_items = []
@@ -410,9 +432,10 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
         if not page_token:
             break
 
+    catalog_complete = not page_token and len(all_items) <= max_videos
     all_items = all_items[:max_videos]
     if not all_items:
-        return []
+        return {"videos": [], "complete": True} if return_metadata else []
 
     # Batch video stats (50 per request)
     result = []
@@ -429,6 +452,7 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
             vs     = sm_st.get(vid_id, {})
             cd     = sm_cd.get(vid_id, {})
             dur_s  = parse_duration(cd.get("duration", ""))
+            _, tw, th = best_thumb_info(sn.get("thumbnails", {}))
             result.append({
                 "id":            vid_id,
                 "title":         sn.get("title", ""),
@@ -443,10 +467,11 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
                 "like_count":    int(vs.get("likeCount", 0)),
                 "comments":      fmt(vs.get("commentCount", 0)),
                 "comment_count": int(vs.get("commentCount", 0)),
+                "is_short":      classify_is_short(dur_s, tw, th),
                 "duration_secs": dur_s,
                 "duration":      fmt_duration(dur_s),
             })
-    return result
+    return {"videos": result, "complete": catalog_complete} if return_metadata else result
 
 
 # ─── Routes ───────────────────────────────────────────────────────────────────
@@ -496,8 +521,10 @@ def get_channel_by_id(channel_id):
 
 @app.route("/api/channels", methods=["GET"])
 def get_channels():
-    """Return all saved channels."""
-    return jsonify(load_channels())
+    try:
+        return jsonify(load_channels(strict=True))
+    except RuntimeError:
+        return api_error("Could not load your channels. Check the connection and retry.", 503)
 
 
 @app.route("/api/channels/search-suggest")
@@ -606,8 +633,9 @@ def add_channel():
         if any(c["id"] == d["id"] for c in channels):
             return jsonify({"error": "Already tracking this channel", "channel": d}), 409
 
-        if not channels:
-            d["is_primary"] = True   # first added → auto primary
+        d["is_primary"] = body.get("is_primary") is True
+        if d["is_primary"]:
+            get_sb().table("channels").update({"is_primary": False}).neq("id", "").execute()
 
         d["added_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         add_channel_db(d)
@@ -628,11 +656,6 @@ def delete_channel(channel_id):
 
     delete_channel_db(channel_id)
 
-    # If deleted channel was primary, promote the first remaining
-    remaining = [c for c in channels if c["id"] != channel_id]
-    if remaining and not any(c.get("is_primary") for c in remaining):
-        remaining[0]["is_primary"] = True
-        update_channel_db(remaining[0])
 
     return jsonify({"success": True})
 
@@ -662,7 +685,10 @@ def refresh_channel(channel_id):
             pass  # snapshot failure is non-fatal
 
         # Invalidate caches for this channel
-        _video_cache.pop(channel_id, None)
+        for cache in (_video_cache, _full_cache):
+            for key in list(cache):
+                if key == channel_id or (isinstance(key, tuple) and key[0] == channel_id):
+                    cache.pop(key, None)
 
         return jsonify({"success": True, "channel": d})
     except ValueError as ex:
@@ -688,44 +714,59 @@ def set_primary(channel_id):
 
 @app.route("/api/channels/<channel_id>/videos")
 def channel_videos(channel_id):
-    """Return recent videos for a channel (server-side cached 15 min)."""
-    now = time.time()
-    cached = _video_cache.get(channel_id)
-    if cached and (now - cached["ts"]) < VIDEO_CACHE_TTL:
-        return jsonify(cached["data"])
-
     try:
-        n  = min(int(request.args.get("max", 6)), 20)
-        yt = build_yt()
-        data = fetch_recent_videos(yt, channel_id, n)
-        _video_cache[channel_id] = {"data": data, "ts": now}
-        return jsonify(data)
+        n = max(1, min(int(request.args.get("max", 20)), 500))
+    except ValueError:
+        return api_error("Video count must be an integer", 400)
+    if n > 20:
+        return channel_videos_full(channel_id)
+    now = time.time()
+    key = (channel_id, n)
+    cached = _video_cache.get(key)
+    if cached and now - cached["ts"] < VIDEO_CACHE_TTL:
+        response = jsonify(cached["data"])
+        response.headers["X-Observed-At"] = cached["observed_at"]
+        response.headers["X-Catalog-Complete"] = "false"
+        return response
+    try:
+        data = fetch_recent_videos(build_yt(), channel_id, n)
+        observed = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _video_cache[key] = {"data": data, "ts": now, "observed_at": observed}
+        _video_cache[channel_id] = _video_cache[key]
+        response = jsonify(data)
+        response.headers["X-Observed-At"] = observed
+        response.headers["X-Catalog-Complete"] = "false"
+        return response
     except ValueError as ex:
         return api_error(str(ex), 503)
     except Exception:
-        return api_error("Failed to fetch videos", 500)
+        return api_error("Could not fetch recent uploads", 503)
 
 
 @app.route("/api/channels/<channel_id>/videos/full")
 def channel_videos_full(channel_id):
-    """
-    Return ALL videos for a channel (paginated, up to 500).
-    Server-side cached for 4 hours to protect quota.
-    """
-    now = time.time()
-    cached = _full_cache.get(channel_id)
-    if cached and (now - cached["ts"]) < FULL_CACHE_TTL:
-        return jsonify(cached["data"])
-
     try:
-        yt   = build_yt()
-        data = fetch_all_videos(yt, channel_id, max_videos=500)
-        _full_cache[channel_id] = {"data": data, "ts": now}
-        return jsonify(data)
-    except ValueError as ex:
-        return api_error(str(ex), 503)
-    except Exception:
-        return api_error("Failed to fetch full video list", 500)
+        limit = max(21, min(int(request.args.get("max", 500)), 500))
+    except ValueError:
+        return api_error("Video count must be an integer", 400)
+    now = time.time()
+    key = (channel_id, limit)
+    cached = _full_cache.get(key)
+    if not cached or now - cached["ts"] >= FULL_CACHE_TTL or request.args.get("force") == "1":
+        try:
+            result = fetch_all_videos(build_yt(), channel_id, max_videos=limit, return_metadata=True)
+            cached = {"data": result["videos"], "complete": result["complete"], "ts": now,
+                      "observed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            _full_cache[key] = cached
+            _full_cache[channel_id] = cached
+        except ValueError as ex:
+            return api_error(str(ex), 503)
+        except Exception:
+            return api_error("Could not analyze more uploads. Your existing data is preserved.", 503)
+    response = jsonify(cached["data"])
+    response.headers["X-Catalog-Complete"] = "true" if cached["complete"] else "false"
+    response.headers["X-Observed-At"] = cached["observed_at"]
+    return response
 
 
 @app.route("/api/snapshots")
@@ -879,163 +920,43 @@ BASELINE_CACHE_TTL = 6 * 3600  # 6 hours
 
 @app.route("/api/channel-baselines")
 def get_channel_baselines():
-    """
-    Return rolling 90-day long-form median views for all tracked channels.
-    Cached in-memory for 6 hours. Zero YouTube API quota.
-    """
-    now = time.time()
-    if _baseline_cache["data"] and (now - _baseline_cache["ts"]) < BASELINE_CACHE_TTL:
-        return jsonify(_baseline_cache["data"])
-
-    channels = load_channels()
-    result = {}
-
     try:
-        sb = get_sb()
-        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 90 * 86400))
-        r = sb.table("videos").select("channel_id, views, is_short, published_at").gte("published_at", cutoff).execute()
-        rows = r.data or []
-
-        by_channel: dict[str, list[int]] = {}
-        for row in rows:
-            if row.get("is_short") is True:
-                continue
-            cid = row.get("channel_id")
-            if cid:
-                by_channel.setdefault(cid, []).append(int(row.get("views") or 0))
-
-        for ch in channels:
-            cid = ch["id"]
-            views_list = by_channel.get(cid, [])
-            if len(views_list) >= 5:
-                views_list.sort()
-                mid = len(views_list) // 2
-                if len(views_list) % 2 == 1:
-                    median = views_list[mid]
-                else:
-                    median = (views_list[mid - 1] + views_list[mid]) // 2
-                result[cid] = {"median": median, "count": len(views_list)}
-            else:
-                result[cid] = {"median": None, "count": len(views_list)}
-
-        _baseline_cache["data"] = result
-        _baseline_cache["ts"] = now
-        return jsonify(result)
-    except Exception as ex:
-        print(f"[Supabase] get_channel_baselines fallback error: {ex}")
-        for ch in channels:
-            result[ch["id"]] = {"median": None, "count": 0}
-        return jsonify(result)
+        rows, _ = read_video_catalog()
+        videos = [v for row in rows if (v := normalize_video(row))]
+        result = channel_baselines(videos)
+        return jsonify({"baselines": result, "baseline_type": "90-day long-form catalog median"})
+    except Exception:
+        return api_error("Could not load comparison baselines", 503)
 
 
 # ── Module 2: Supply/Demand Saturation Recalculation ──────────────────────────
 
 @app.route("/api/recalculate-topic-metrics", methods=["POST", "GET"])
 def recalculate_topic_metrics():
-    """
-    Recalculate RPI + Saturation Matrix metrics across all videos.
-    Independent scheduled job endpoint. Zero YouTube API quota.
-    """
     try:
-        sb = get_sb()
-        now = time.time()
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        cut_14d = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 14 * 86400))
-
-        # 1. Fetch videos and baselines
-        r_vids = sb.table("videos").select("video_id, channel_id, title, views, is_short, published_at").execute()
-        videos = r_vids.data or []
-        if not videos:
-            return jsonify({"topics_processed": 0, "blue_oceans": 0, "message": "No videos found in database"})
-
-        # Get baselines
-        baselines = {}
-        by_channel = {}
-        for v in videos:
-            if v.get("is_short") is not True:
-                by_channel.setdefault(v["channel_id"], []).append(int(v.get("views") or 0))
-        for cid, vlist in by_channel.items():
-            if len(vlist) >= 5:
-                vlist.sort()
-                mid = len(vlist) // 2
-                med = vlist[mid] if len(vlist) % 2 == 1 else (vlist[mid - 1] + vlist[mid]) // 2
-                baselines[cid] = med
-
-        # Group videos by topic keywords
-        stop_words = {'how','what','why','does','do','the','a','an','to','of','in','on','for','with','and','or',
-                      'using','use','that','this','you','your','my','we','it','is','are','was','full','guide',
-                      'tutorial','vs','part','video','new','best','top','first','last','build','get','all'}
-        topic_groups = {}
-        for v in videos:
-            title = v.get("title", "").lower()
-            words = [w for w in re.findall(r'\b\w+\b', title) if len(w) > 2 and w not in stop_words]
-            tokens = set(words)
-            for i in range(len(words) - 1):
-                tokens.add(f"{words[i]} {words[i+1]}")
-
-            cid = v.get("channel_id")
-            base = baselines.get(cid)
-            v_views = int(v.get("views") or 0)
-            rpi = (v_views / base) if (base and base > 0) else 1.0
-            pub = v.get("published_at", "")
-            is_recent_14d = bool(pub and pub >= cut_14d)
-
-            for t in tokens:
-                if t not in topic_groups:
-                    topic_groups[t] = {"videos": [], "recent_14d": 0}
-                topic_groups[t]["videos"].append(rpi)
-                if is_recent_14d:
-                    topic_groups[t]["recent_14d"] += 1
-
+        channels = load_channels(strict=True)
+        rows, _ = read_video_catalog()
+        analysis = analyze_topics(channels, rows)
         topic_rows = []
-        blue_oceans_count = 0
-        for topic, info in topic_groups.items():
-            rpis = info["videos"]
-            n = len(rpis)
-            if n < 2:
+        for topic in analysis["topics"]:
+            metrics = topic.get("metrics")
+            if not metrics:
                 continue
-
-            raw_mean_rpi = sum(rpis) / n
-            w = n / (n + 5.0)
-            shrunken_rpi = round(w * raw_mean_rpi + (1.0 - w) * 1.0, 2)
-            recent_14d = info["recent_14d"]
-            blue_ocean_score = round(float(shrunken_rpi) / math.log10(recent_14d + 2.0), 2)
-
-            if shrunken_rpi >= 1.5 and recent_14d <= 2:
-                saturation_label = "BLUE_OCEAN"
-                blue_oceans_count += 1
-            elif shrunken_rpi >= 1.5 and recent_14d >= 5:
-                saturation_label = "RED_OCEAN"
-            elif shrunken_rpi < 1.0 and recent_14d <= 2:
-                saturation_label = "WATCH"
-            else:
-                saturation_label = "DEAD"
-
-            topic_rows.append({
-                "topic_key":          topic,
-                "canonical_name":     topic.title(),
-                "total_videos":       n,
-                "recent_uploads_14d": recent_14d,
-                "shrunken_rpi":       shrunken_rpi,
-                "blue_ocean_score":   blue_ocean_score,
-                "saturation_label":   saturation_label,
-                "calculated_at":      now_iso
-            })
-
-        if topic_rows:
-            # Batch upsert to topic_metrics table
-            for i in range(0, len(topic_rows), 100):
-                batch = topic_rows[i:i + 100]
-                sb.table("topic_metrics").upsert(batch, on_conflict="topic_key").execute()
-
-        return jsonify({
-            "success": True,
-            "topics_processed": len(topic_rows),
-            "blue_oceans": blue_oceans_count
-        })
-    except Exception as ex:
-        print(f"[Supabase] recalculate_topic_metrics error: {ex}")
-        return jsonify({"success": False, "error": str(ex), "topics_processed": 0, "blue_oceans": 0}), 200
+            topic_rows.append({"topic_key": topic["topic"], "canonical_name": topic["topic_label"],
+                               "total_videos": topic["competitor_video_count"],
+                               "recent_uploads_14d": topic["recent_supply"],
+                               "shrunken_rpi": metrics["shrunken_rpi"],
+                               "blue_ocean_score": metrics["blue_ocean_score"],
+                               "saturation_label": metrics["quadrant"].upper(),
+                               "calculated_at": analysis["analyzed_at"]})
+        sb = get_sb()
+        for i in range(0, len(topic_rows), 100):
+            sb.table("topic_metrics").upsert(topic_rows[i:i+100], on_conflict="topic_key").execute()
+        return jsonify({"success": True, "topics_processed": len(topic_rows),
+                        "blue_oceans": sum(t["saturation_label"] == "BLUE_OCEAN" for t in topic_rows),
+                        "formula_version": analysis["formula_version"]})
+    except Exception:
+        return api_error("Topic analysis could not be updated", 503)
 
 
 # ── Module 3: Autocomplete Void Miner ─────────────────────────────────────────
@@ -1195,6 +1116,8 @@ def generate_llm_titles():
     moats = body.get("moats", [])
     topic_single = body.get("topic") or body.get("current_title")
     archetype = body.get("archetype", "all")
+    angle = str(body.get("angle") or "")[:1500]
+    audience = str(body.get("audience") or "")[:500]
     count = min(int(body.get("count", 5)), 10)
 
     # Primary topic to anchor
@@ -1305,7 +1228,9 @@ def generate_llm_titles():
 
     if gemini_key or openai_key:
         system_prompt = (
-            f"You are a master YouTube strategist. Generate 5 high-CTR video title concepts for '{main_topic}' across "
+            f"Generate exactly {count} useful, truthful title drafts for {main_topic!r}. "
+            f"Audience: {audience!r}. Angle: {angle!r}. Requested format: {archetype!r}. "
+            f"Do not invent tests, results, money amounts, or promises unsupported by the angle. Choose relevant "
             f"archetypes (impossible_feat, hidden_flaw, head_to_head, zero_to_mastery, stress_test). "
             f"Return ONLY valid JSON: {{\"titles\": [ {{\"title\": \"...\", \"archetype\": \"...\", \"archetype_label\": \"...\", \"explanation\": \"...\", \"thumbnail_concept\": {{\"layout\": \"...\", \"focal_element\": \"...\", \"contrast_colors\": \"...\", \"text_overlay\": \"...\"}} }} ]}}"
         )
@@ -1323,7 +1248,7 @@ def generate_llm_titles():
                     text_content = res_json["candidates"][0]["content"]["parts"][0]["text"]
                     parsed = json.loads(text_content)
                     if "titles" in parsed and isinstance(parsed["titles"], list) and parsed["titles"]:
-                        return jsonify(parsed)
+                        return jsonify({"titles": [{k: v for k, v in item.items() if k != "estimated_score"} for item in parsed["titles"][:count] if isinstance(item, dict) and isinstance(item.get("title"), str)], "source": "ai", "preview_is_approximate": True})
             except Exception as e:
                 print(f"[LLM] Gemini API call fallback: {e}")
 
@@ -1342,7 +1267,7 @@ def generate_llm_titles():
                     res_json = json.loads(resp.read().decode("utf-8"))
                     parsed = json.loads(res_json["choices"][0]["message"]["content"])
                     if "titles" in parsed and isinstance(parsed["titles"], list) and parsed["titles"]:
-                        return jsonify(parsed)
+                        return jsonify({"titles": [{k: v for k, v in item.items() if k != "estimated_score"} for item in parsed["titles"][:count] if isinstance(item, dict) and isinstance(item.get("title"), str)], "source": "ai", "preview_is_approximate": True})
             except Exception as e:
                 print(f"[LLM] OpenAI API call fallback: {e}")
 
@@ -1354,7 +1279,6 @@ def generate_llm_titles():
                 "title": a_meta["titles"][0],
                 "archetype": a_key,
                 "archetype_label": a_meta["label"],
-                "estimated_score": 93,
                 "explanation": a_meta["explanation"],
                 "thumbnail_concept": a_meta["blueprint"]
             })
@@ -1365,15 +1289,27 @@ def generate_llm_titles():
                 "title": t_str,
                 "archetype": archetype,
                 "archetype_label": a_meta["label"],
-                "estimated_score": 90 + (idx % 5),
                 "explanation": a_meta["explanation"],
                 "thumbnail_concept": a_meta["blueprint"]
             })
 
+    safe_by_format = {
+        "head_to_head": [f"{main_topic}: How to Compare Your Options", f"Choosing {main_topic}: What Matters Most", f"{main_topic}: Benefits and Trade-Offs"],
+        "stress_test": [f"Testing {main_topic}: What to Measure", f"{main_topic}: A Practical Experiment", f"How to Evaluate {main_topic} in Your Workflow"],
+        "zero_to_mastery": [f"A Practical Guide to {main_topic}", f"Understanding {main_topic}: Step by Step", f"{main_topic}: Common Mistakes to Check"]
+    }
+    safe_titles = safe_by_format.get(archetype, [f"Understanding {main_topic}", f"{main_topic}: What to Check Before You Start", f"A Practical Guide to {main_topic}"])
+    if angle:
+        safe_titles[0] = f"{main_topic}: {angle[:80]}"
+    for index, item in enumerate(structured_results):
+        item["title"] = safe_titles[index % len(safe_titles)]
+        item["explanation"] = "Template draft based on your brief. Check its claims and relevance."
     return jsonify({
-        "titles": structured_results,
+        "titles": structured_results[:count],
         "archetype": archetype,
-        "main_topic": main_topic
+        "main_topic": main_topic,
+        "source": "template",
+        "preview_is_approximate": True
     })
 
 
@@ -1731,36 +1667,8 @@ def estimate_buhlmann_k(topic_clusters: list) -> tuple:
     k_est = epv / vhm
     return float(k_est), float(epv), float(vhm)
 
-def compute_blue_ocean_metrics(raw_rpi: float, sample_size: int, recent_supply_14d: int, k_param: float = 15.0) -> dict:
-    """
-    Compute Blue Ocean Opportunity Metrics with strict invariant guarantee:
-    Uses pure un-decayed Relative Performance Index (raw_rpi), eliminating age decay distortion.
-    """
-    w = sample_size / (sample_size + k_param)
-    shrunken_rpi = round((w * raw_rpi) + ((1.0 - w) * 1.0), 2)
-    blue_ocean_score = round(shrunken_rpi / (1.0 + recent_supply_14d), 2)
-    
-    quadrant = "emerging"
-    if shrunken_rpi >= 1.25 and recent_supply_14d < 2:
-        quadrant = "blue_ocean"
-    elif shrunken_rpi >= 1.25 and recent_supply_14d >= 2:
-        quadrant = "red_ocean"
-    elif shrunken_rpi < 1.25 and recent_supply_14d >= 2:
-        quadrant = "saturated"
-    else:
-        quadrant = "emerging"
-
-    return {
-        "raw_rpi": raw_rpi,
-        "sample_size": sample_size,
-        "k_param": k_param,
-        "credibility_weight": round(w, 4),
-        "shrunken_rpi": shrunken_rpi,
-        "recent_supply_14d": recent_supply_14d,
-        "blue_ocean_score": blue_ocean_score,
-        "quadrant": quadrant,
-        "age_decay_applied": False
-    }
+def compute_blue_ocean_metrics(raw_rpi, sample_size, recent_supply_14d, k_param=15.0):
+    return opportunity_metrics(raw_rpi, sample_size, recent_supply_14d, k_param)
 
 @app.route("/api/topics/estimate-credibility", methods=["POST"])
 def api_estimate_credibility():
@@ -2239,35 +2147,11 @@ def cron_refresh_baselines():
 
 @app.route("/api/intelligence/score-title", methods=["POST"])
 def api_score_title():
-    """Server-side title scoring with semantic keyword demand and curiosity analysis."""
     body = request.get_json(silent=True) or {}
-    title = (body.get("title") or "").strip()
+    title = str(body.get("title") or "").strip()
     if not title:
-        return jsonify({"success": False, "error": "Title required"}), 400
-
-    length = len(title)
-    len_score = 25 if (40 <= length <= 60) else (18 if (30 <= length <= 70) else 10)
-    has_hook = bool(re.search(r"\b(how|why|secret|secrets|never|ultimate|masterclass|explained|truth|stop|fast|guide|pro|mistakes|best|worst|vs|real|built|build|break|making|first|full|revolution|future|revealed)\b", title, re.I))
-    has_number = bool(re.search(r"\b\d+\b", title))
-    has_brackets = bool(re.search(r"[\[\]\(\)]", title))
-    hook_score = (9 if has_hook else 0) + (8 if has_number else 0) + (8 if has_brackets else 0)
-
-    hook_match = re.search(r"\b(how|why|secret|secrets|never|ultimate|masterclass|explained|truth|stop|fast|guide|pro|mistakes|best|worst|vs|real|built|build|break|making|first|full|revolution|future|revealed|\d+)\b", title, re.I)
-    hook_index = hook_match.start() if hook_match else -1
-    is_hook_before_fold = (hook_index == -1) or (hook_index <= 48)
-
-    score = min(100, len_score + hook_score + 35 + 15)
-
-    return jsonify({
-        "success": True,
-        "title": title,
-        "score": score,
-        "length": length,
-        "is_hook_before_fold": is_hook_before_fold,
-        "visible_title": title[:50],
-        "truncated_title": title[50:] if length > 50 else "",
-        "has_truncation": length > 50
-    })
+        return api_error("Title required", 400)
+    return jsonify(review_title(title, body.get("topic", "")))
 
 def subscribe_channel_websub(channel_id: str, hub_url: str = "https://pubsubhubbub.appspot.com/subscribe", callback_url: str = None) -> bool:
     """Send subscription request to Google WebSub hub for a channel's upload feed."""
@@ -2539,6 +2423,102 @@ def cron_check_outliers():
 def ping():
     """Low-overhead ping endpoint for UptimeRobot keep-alive."""
     return "ok", 200
+
+
+
+
+def read_video_catalog(limit=10000):
+    """Read deterministic pages; a single Supabase response is not a full catalog."""
+    sb = get_sb()
+    rows = []
+    for offset in range(0, limit, 1000):
+        page = sb.table("videos").select("video_id,channel_id,title,views,is_short,published_at,duration_seconds,thumbnail_url,last_synced_at").order("video_id").range(offset, offset + 999).execute().data or []
+        rows.extend(page)
+        if len(page) < 1000:
+            return rows, True
+    return rows, False
+
+
+@app.route("/api/intelligence/topics", methods=["GET", "POST"])
+def creator_topic_analysis():
+    try:
+        channels = load_channels(strict=True)
+        body = request.get_json(silent=True) or {}
+        if request.method == "POST" and "videos" in body:
+            rows = body["videos"]
+            if not isinstance(rows, list) or len(rows) > 10000 or any(not isinstance(v, dict) for v in rows):
+                return api_error("Analysis accepts up to 10,000 video records", 400)
+            complete = False
+        else:
+            rows, complete = read_video_catalog()
+        days = body.get("days", request.args.get("days", 90))
+        fmt = body.get("format", request.args.get("format", "longform"))
+        if fmt not in {"longform", "shorts", "all"}:
+            return api_error("Unknown video format", 400)
+        aliases = body.get("aliases", {})
+        stopwords = body.get("stopwords", [])
+        coverage = body.get("coverage", {})
+        if not isinstance(aliases, dict) or not isinstance(stopwords, list) or not isinstance(coverage, dict):
+            return api_error("Invalid analysis preferences", 400)
+        # Completion is server evidence, never a flag accepted from a caller.
+        trusted_coverage = {}
+        for channel in channels:
+            cached = _full_cache.get(channel["id"], {})
+            trusted_coverage[channel["id"]] = {"complete": bool(cached.get("complete") and time.time() - cached.get("ts", 0) < FULL_CACHE_TTL)}
+        result = analyze_topics(channels, rows, days=int(days), format_filter=fmt,
+                                coverage=trusted_coverage, aliases=aliases, stopwords=stopwords)
+        result["catalog"]["database_pagination_complete"] = complete
+        result["videos"] = [v for row in rows if (v := normalize_video(row))]
+        return jsonify(result)
+    except (ValueError, TypeError):
+        return api_error("Invalid analysis request", 400)
+    except Exception:
+        return api_error("Research data is temporarily unavailable. Retry or update your channel analysis.", 503)
+
+
+def creator_workspace_key():
+    key = request.headers.get("X-Creator-Workspace", "")
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{32,128}", key):
+        raise ValueError("A private workspace key is required")
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+@app.route("/api/creator/ideas", methods=["GET", "POST"])
+def creator_ideas():
+    try:
+        workspace = creator_workspace_key()
+        sb = get_sb()
+        if request.method == "GET":
+            rows = sb.table("creator_ideas").select("payload").eq("workspace_key", workspace).limit(1000).execute().data or []
+            return jsonify({"ideas": [row["payload"] for row in rows], "storage": "cloud"})
+        body = request.get_json(silent=True) or {}
+        idea = body.get("idea")
+        if not isinstance(idea, dict) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", str(idea.get("id", ""))):
+            return api_error("Invalid idea record", 400)
+        if not isinstance(idea.get("stage"), str) or idea.get("stage") not in {"idea", "preparing", "making", "ready", "published"}:
+            return api_error("Invalid production stage", 400)
+        if not isinstance(idea.get("title"), str) or not idea["title"].strip() or len(idea["title"]) > 500 or len(json.dumps(idea)) > 100000:
+            return api_error("Enter a title and keep the brief below the storage limit", 400)
+        sb.table("creator_ideas").upsert({"workspace_key": workspace, "id": idea["id"], "payload": idea,
+                                         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+                                        on_conflict="workspace_key,id").execute()
+        return jsonify({"success": True, "storage": "cloud"})
+    except ValueError:
+        return api_error("Your workspace could not be identified", 400)
+    except Exception:
+        return api_error("Cloud sync is unavailable. Keep your local copy and retry later.", 503)
+
+
+@app.route("/api/creator/ideas/<idea_id>", methods=["DELETE"])
+def creator_delete_idea(idea_id):
+    try:
+        workspace = creator_workspace_key()
+        get_sb().table("creator_ideas").delete().eq("workspace_key", workspace).eq("id", idea_id).execute()
+        return jsonify({"success": True})
+    except ValueError:
+        return api_error("Your workspace could not be identified", 400)
+    except Exception:
+        return api_error("Cloud removal could not be synced", 503)
 
 
 if __name__ == "__main__":
