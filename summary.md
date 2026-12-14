@@ -1,87 +1,179 @@
-# YT Tracker — Creator Intelligence Studio Summary
+# YT Tracker — Creator Intelligence Studio: Comprehensive Technical & Product Summary
 
-> **An honest, high-craft competitive intelligence engine and creative workspace for YouTube creators.**  
-> Built to answer one question clearly: *"What video should I make next, why is it worth making, and how should I title, hook, and shoot it?"*
-
----
-
-## Executive Summary
-
-**YT Tracker** is a self-hosted, full-stack YouTube strategy and production workspace designed for solo creators, growing channels, and content strategists.
-
-Instead of fake viral scores or overwhelming analytics jargon, YT Tracker combines **statistical discipline, transparent video evidence, and creator workflow ergonomics** inside a **Warm Obsidian & Studio Vermilion** cinema-editorial interface:
-- Continuous competitor ingestion & outlier detection (WebSub push + automated polling fallback)
-- Bayesian-stabilized topic & whitespace discovery (**Untapped Gems**, **Proven Hits**, **Rising Now**)
-- Optional free-tier **Google Gemini AI Co-Pilot** (`google-genai` Interactions API) with structured built-in fallbacks
-- Real-time packaging (**Title Sculptor**, **1-Click Video Blueprint**, and **My Pipeline** production tracker)
+> **An end-to-end YouTube competitive intelligence platform, statistical topic engine, and AI-assisted production studio.**  
+> Engineered to take creators seamlessly from *"What should I make next?"* to a click-tested title, 15-second spoken hook, thumbnail visual brief, chapter outline, and tracked production pipeline — backed by transparent competitor data and zero fabricated metrics.
 
 ---
 
-## Core Creator Workflow (`Overview` → `Competitors` → `Ideas` → `Studio`)
+## 1. Executive Vision & Core Problems Solved
 
-1. **Overview (Studio Command Center)**
-   - **Honest KPIs & Upload Trajectory**: Subscribers, median long-form views, lifetime views, and 30-day upload cadence (displays neutral dashes instead of fake zeros when telemetry is building).
-   - **Smart Next Move & AI Channel Coach**: Surfaces an untapped niche opportunity with competitor video examples, plus **"Ask AI Coach"** (`/api/ai/channel-coach`) to get 3 concrete next uploads (Tutorial, Story/Challenge, and YouTube Short) with opening hook lines.
-   - **Breaking Out Across Your Niche**: 16:9 breakout cards showing recent competitor videos outperforming their usual channel baseline.
+Growing on YouTube rarely fails because of camera gear; it fails because creators lose momentum to four structural blind spots:
 
-2. **Competitors (Discovery, Benchmarking & Forensics)**
-   - **Unified Search + Niche Starter Chips**: Search by channel name, `@handle`, or URL, or click starter chips (`Tech & Coding`, `CAD & Engineering`, `Gaming`, `Personal Finance`, `Video Editing`, `Fitness`) to browse and track niche channels in two clicks.
-   - **Cohort Benchmark & Floating Compare Dock**: Focus-preserving table search, recent trend sparklines, cohort activity strip, and multi-channel comparison dock.
-   - **Channel Deep Dive**: Full-viewport inspector with 16:9 video cards, accurate Shorts vs. long-form classification, publishing timing forensics, and upload activity heatmap.
+1. **Topic Guesswork & Sample-Size Traps:** One-off viral videos confuse creators into chasing topics whose apparent "high average views" come from a single outlier or a massive channel's baseline subscriber advantage.
+2. **Complexity & Dashboard Fatigue:** Most creator analytics tools bury beginner-friendly decisions beneath unreadable acronyms (`VRPI`, `RPI`), broken widgets, or noisy placeholder numbers (`0.0% Niche Share`, fake surge alerts).
+3. **Packaging Disconnect:** Even strong video ideas fail when the title truncates awkwardly past YouTube's **~50-character mobile browse cutoff**, lacks a clear curiosity hook, or ships without a coherent thumbnail focal concept.
+4. **Fragmented Toolchains:** Researching competitors in browser tabs, scoring titles in notes apps, scripting hooks in docs, and tracking uploads in spreadsheets breaks creative flow.
 
-3. **Ideas (Topic Opportunity Engine)**
-   - **Plain-English Filtering**: Browse **All Ideas**, **Untapped Gems**, **Proven Hits**, and **Rising Now**, backed by clickable reference videos and real channel view averages.
-   - **Statistical Rigor**: Uses Empirical Bühlmann Credibility Shrinkage ($K=15$) and un-decayed Relative Performance Index ($\text{RPI}$) so one-off flukes never skew long-term topic rankings, paired with a collapsible **Competition Heat Matrix**.
-   - **One Click to Production**: Jump directly from any topic card into **Craft Title →** or **Blueprint**.
-
-4. **Studio (`Title Sculptor` | `Video Blueprint` | `My Pipeline`)**
-   - **Title Sculptor**: Live 0–100 scoring across Length, Niche Fit, Curiosity Hook, and Clarity, plus a **50-Character Mobile Feed Preview** so hooks appear before mobile truncation.
-   - **1-Click Video Blueprint (`/api/ai/video-blueprint`)**: Generates 3 title options, a spoken 15-second intro hook, thumbnail visual brief, timestamped retention chapter outline (Long-Form Tutorial, Story/Challenge, or YouTube Short ≤ 60s), and SEO description + tags.
-   - **My Pipeline**: Visual production board (`Ideas` → `Production` → `Scheduled` → `Published`) with quick-add cards and live tab counters.
+**YT Tracker (Studio Edition)** unifies all four stages inside a cohesive **Warm Obsidian & Studio Vermilion** cinema-editorial web app built on a zero-build **Flask + Vanilla ES6+ JS + Supabase** stack.
 
 ---
 
-## Free-Tier Gemini AI Integration (`Settings → Gemini AI`)
+## 2. The 4-Screen Creator Workflow (`Overview` → `Competitors` → `Ideas` → `Studio`)
 
-- **Model Support**: Built on the `google-genai` Python SDK (`Interactions API`) supporting `gemini-3.5-flash-lite` (fast free-tier default) and `gemini-4-hydrogen`.
-- **Flexible Configuration**: Configure via `GEMINI_API_KEY` in `.env` or paste a free key from Google AI Studio directly in **Settings → Gemini AI** and verify with **Save & Test Connection**. Stored API keys are masked in UI responses and excluded from git via `.gitignore`.
-- **Zero-Key Graceful Fallback**: Every Co-Pilot endpoint (`/api/ai/channel-coach`, `/api/ai/video-blueprint`, `/api/ai/synthesize-titles`) automatically delivers crisp, format-aware built-in blueprints even without an external key configured.
-
----
-
-## Architecture & Key Modules
-
-```text
-Youtube Data Manager/
-├── server.py                      # Flask API, Hybrid WebSub + Polling, Gemini AI Co-Pilot, Outlier Radar
-├── test_phase1_6.py               # Automated suite (22/22 backend & statistical invariant tests passing)
-├── requirements.txt               # Python deps (Flask, supabase, fastembed, google-genai, etc.)
-├── scripts/                       # Supabase PostgreSQL + pgvector HNSW schemas
-└── static/
-    ├── index.html                 # 4-Tab Studio Shell, Modals (Settings, AI Coach, Synthesizer, Glossary)
-    ├── style.css                  # Stylesheet entry point
-    ├── img/                       # Generated 16:9 studio & editorial backdrops
-    ├── css/
-    │   ├── variables.css          # Warm Obsidian & Studio Vermilion design tokens
-    │   ├── studio-overhaul.css    # Cinema hero parallax, View Transitions, scroll reveals, glass modals
-    │   └── ...                    # Modular UI, dashboard, studio, modal & print stylesheets
-    └── js/
-        ├── api.js                 # API client, cache hydration & Gemini/Co-Pilot endpoints
-        ├── state.js               # DeepReactiveStore (WeakMap Proxy + rAF), thumbnail fallback & pipeline state
-        ├── dashboard.js           # Overview command center & AI Channel Coach modal
-        ├── channels.js            # Unified channel search, Niche Starters, benchmark table & 16:9 releases
-        ├── nlp-topics.js          # Topic extraction, Bühlmann K=15 shrinkage, Blue Ocean & Heat Matrix
-        ├── studio.js              # Title Sculptor, Video Blueprint Generator, AI Synthesizer & Kanban
-        ├── deep-dive.js           # Channel forensics inspector, 16:9 video grid & growth timing
-        ├── settings-inbox.js      # Studio Settings (Gemini AI, Workspace, Backup) & inbox popover
-        ├── main.js                # View Transitions router, Command Palette (Ctrl+K) & Compare Dock
-        └── ui/                    # reveal.js (scroll/parallax/spotlight), countup, tooltip, sheet, glossary
+```mermaid
+flowchart LR
+    A["1. Overview<br/>KPIs, Trajectory & AI Channel Coach"] --> B["2. Competitors<br/>Niche Starters, Cohort Table & Deep Dive"]
+    B --> C["3. Ideas<br/>Untapped Gems, Proven Hits & Heat Matrix"]
+    C --> D["4. Studio<br/>Title Sculptor, Video Blueprint & Pipeline"]
+    D --> A
 ```
 
+### 2.1 Overview (`dashboard.js`)
+- **Cinema Hero Command Center:** Uses a bespoke dark architectural studio backdrop (`static/img/hero-cinema-backdrop.jpg`) with rAF-throttled scroll parallax, active channel identity, one-click sync, and **Inspect Channel** entry into Deep Dive.
+- **Honest KPI Cards:**
+  - **Subscribers** (with exact cohort rank)
+  - **Typical Video Views** (median of recent long-form uploads rather than outlier-skewed means)
+  - **Lifetime Views** (explicitly labeled across published catalog, never mislabeled as 30-day velocity)
+  - **Upload Rhythm** (days since last upload and trailing 30-day count)
+- **Asymmetric Command Row:**
+  - **Recent Upload Performance (`#dashGrowthCanvas`):** Chart.js 4.x visualization switching between per-video **Views** trajectory and monthly **Uploads / Month** cadence.
+  - **Smart Next Move + Ask AI Coach:** Highlights a real untapped niche topic backed by clickable competitor video examples, alongside **Ask AI Coach** (`POST /api/ai/channel-coach`) for 3 personalized next uploads tailored to channel size and goal.
+- **Breaking Out Across Your Niche:** 16:9 card grid surfacing recent competitor uploads (≤ 45 days old) performing ≥ 1.25× above their own median baseline, with 1-click **Draft Similar →** launch into Studio.
+- **Your Recent Uploads:** Visual 16:9 upload cards for the creator's own channel with performance ratio pills (`Breakout`, `Above Avg`, `Steady`, `Below Avg`) and verified proxy thumbnails.
+
+### 2.2 Competitors (`channels.js` + `deep-dive.js`)
+- **Unified Search, Add & Niche Starter Packs:**
+  - Single search/add shell (`#addInput` + `#addDropdown`) supporting YouTube channel names, `@handles`, and URLs with live autocomplete (`/api/channels/search-suggest`).
+  - **Niche Starter Chips:** One-click starter tags (`Tech & Coding`, `CAD & Engineering`, `Gaming`, `Personal Finance`, `Video Editing`, `Fitness`) populate `#addInput` and trigger live autocomplete suggestions so brand-new creators can populate a cohort in seconds.
+- **Focus-Preserving Benchmark Grid:** Instant filtering (`#compTableFilter`) updates only `#benchTableBody` without re-rendering the input, keeping cursor focus uninterrupted while sorting by Subscribers or Typical Views, viewing recent trend sparklines, or toggling channels into the floating glass **Compare Dock** (`#compareDock`).
+- **Recent Competitor Releases:** 16:9 card feed sorted by recency with velocity (`+views/day`) and one-click Deep Dive inspection.
+- **Channel Deep Dive Overlay (`#page-channel`):** Full-viewport forensics workspace featuring 5 tabs:
+  1. **Overview:** Top 5 long-form videos with 16:9 thumbnails, engagement gauge, and key ratios.
+  2. **Videos:** 16:9 card grid with Shorts vs. Long-form segmentation (`classify_is_short`), sorting (`Newest`, `Most Viewed`, `Velocity`), Series Detector franchises, and fallback-safe thumbnails (`ytThumb` + `ytThumbError`).
+  3. **Growth:** Compact snapshot notice above **Publishing Timing Forensics** (best day/slot insights with field overlay) and **Upload Activity Heatmap**.
+  4. **Compare:** Side-by-side matrix benchmarking tracked channels.
+  5. **Topics:** Channel-level topic ownership, gaps, and deep scan (`/api/channels/<channel_id>/videos?max=200`).
+
+### 2.3 Ideas (`nlp-topics.js`)
+- **Editorial Header (`radar-editorial-bg.jpg`) & Plain-English Filtering:** Replaces dense terminology with accessible creator buckets powered by shared classifier `_ideaBucket()`:
+  - **Untapped Gems:** High demand with low 14-day supply where your channel has **0** published videos.
+  - **Proven Hits:** Consistent multi-creator viewer demand (`quadrant === 'red_ocean' || shrunkenRpi >= 1.2`).
+  - **Rising Now:** Emerging topics gaining early traction across tracked uploads.
+- **Evidence-First Cards:** Each card displays the plain-English rationale, Avg Views, Creator & video count, Your Videos coverage, up to 2 clickable reference video thumbnails, and direct actions: **Craft Title →**, **Blueprint**, and **AI Title Ideas** (`sparkles`).
+- **Stop-Word & Noise Sanitization:** Expanded `TOPIC_STOP` list, token length/digit filters, and unigram deduplication against matching bigrams eliminate non-topics (`"000"`, `"entire"`, HTML entities).
+- **Collapsible Competition Map (`#radarMatrixPanel`):** Toggles the Topic Radar **Heat Matrix** (aligned `display: table-cell` empty and colored intensity cells across the top 8 channels) + strategic Gap/Moat chips without cluttering the initial view.
+
+### 2.4 Creator Studio (`studio.js`)
+Unified 3-tab creative suite (`Title Sculptor` | `Video Blueprint` | `My Pipeline`):
+1. **Title Sculptor:**
+   - Instant local scoring (`0–100`) plus asynchronous backend refinement (`/api/intelligence/score-title` with `AbortController` cancellation) across **Length (25 pts)**, **Niche Fit (35 pts)**, **Curiosity Hook (25 pts)**, and **Clarity (15 pts)**.
+   - Real-time clickable missing niche keyword chips (`appendTokenToTitle`), **50-Character Mobile Feed Preview** highlighting mobile fold truncation (`#ytMobileHookDiagText`), and **Concept Starters** synthesized from real niche topics.
+2. **1-Click Video Blueprint (`POST /api/ai/video-blueprint`):**
+   - Accepts any topic or working draft and targets **Long-Form Tutorial**, **Story / Challenge**, or **YouTube Short (≤ 60s)**.
+   - Produces **3 Title Options** (each loadable into Title Sculptor in 1 click), a **First 15-Second Spoken Hook**, a **Thumbnail Visual Brief** (visual scene, 2–3 word bold overlay badge, color contrast), a timestamped **Retention Chapter Outline**, and an **SEO Description & Tags** pack — with **Copy Full Brief** and **Save to Pipeline**.
+3. **My Pipeline:**
+   - 4-column drag-and-drop production board (`Ideas` → `Production` → `Scheduled` → `Published`), inline quick-add form (`#quickIdeaTitle` + `#quickIdeaTopic`), live header badge count (`#studioPipelineTabCount`), best publishing slot hints for scheduled videos, and automatic published-video matching (`syncPipelineWithPublishedVideos`).
+
 ---
 
-## Verification & Quality Status
+## 3. Optional Free-Tier Google Gemini AI Co-Pilot
 
-- **Backend Tests**: `python -m pytest -v` passes **22/22 tests** in `test_phase1_6.py`, covering WebSub discovery, fallback polling, Bühlmann $K=15$ credibility shrinkage, mathematical invariants (`test_blue_ocean_production_code_invariant`), safe Gemini settings redaction, Video Blueprint generation, and AI Channel Coach responses.
-- **Frontend Validation**: All 19 JavaScript modules pass `node --check` cleanly.
-- **Browser QA**: Verified on both desktop (`1440×900`) and mobile (`390×844`) viewports with zero console errors, zero failed asset requests, verified image fallbacks, aligned matrices, unobstructed dropdowns, and zero horizontal overflow.
+YT Tracker treats external LLMs as an **optional power multiplier** rather than a hard requirement:
+
+- **Modern SDK & Models (`google-genai >= 3.5.0`):** Uses the official `google-genai` `Interactions API` (`client.interactions.create(..., store=False)`) via `_call_gemini_json()` in [server.py](file:///g:/Important%20Projects/Youtube%20Data%20Manager/server.py), supporting:
+  - `gemini-3.5-flash-lite` *(default, fastest free-tier option)*
+  - `gemini-4-hydrogen` *(deeper creative/strategic synthesis)*
+- **Two Easy Ways to Connect:**
+  1. Set `GEMINI_API_KEY` in `.env` (takes priority as `source: "env"`).
+  2. Open **Studio Settings → Gemini AI** (`#settingsModal`), click **Get free key** (`https://aistudio.google.com/apikey`), paste your `AIza...` key into the masked password input, pick a model, and click **Save & Test Connection**.
+- **Security & Privacy Controls:**
+  - `GET /api/settings/ai` and `GET /api/settings/get-webhook` **never** expose raw API keys (only a masked preview like `AIza...x9kQ`, `configured` boolean, and `source`).
+  - `settings.json` is listed in [.gitignore](file:///g:/Important%20Projects/Youtube%20Data%20Manager/.gitignore) so locally saved credentials do not leak into future commits.
+- **Zero-Key Resilience:** When no API key is configured (or if an upstream request times out/errors), `/api/ai/video-blueprint`, `/api/ai/channel-coach`, and `/api/llm/generate-titles` cleanly return structured, format-aware built-in strategy outputs (`"powered_by": "builtin"`).
+
+---
+
+## 4. Statistical, Mathematical & Algorithmic Foundations
+
+### 4.1 Relative Performance Index ($\text{RPI}$) & Empirical Bühlmann Credibility ($K=15$)
+YouTube topic averages suffer from extreme heavy-tailed viral variance: a topic covered once with a breakout can mislead creators. YT Tracker shrinks topic expectations toward a neutral niche prior ($\mu_0 = 1.0$) using actuarial Bühlmann credibility weighting:
+
+$$\text{RPI}_{\text{raw}}(t) = \frac{1}{n_t} \sum_{v \in t} \frac{\text{Views}(v)}{\text{ChannelMedian}(v)}$$
+
+$$Z = \frac{n}{n + K}, \quad K = 15$$
+
+$$\text{RPI}_{\text{shrunken}} = Z \cdot \text{RPI}_{\text{raw}} + (1 - Z) \cdot 1.0$$
+
+- **Empirical Estimator (`server.py:estimate_buhlmann_k` / `/api/topics/estimate-credibility`):** Computes within-cluster process variance ($\widehat{\text{EPV}}$) and between-cluster variance ($\widehat{\text{VHM}}$); when heavy-tailed viral variance drives $\widehat{\text{VHM}} \le 0$, it safely anchors on the domain prior $K = 15$.
+
+### 4.2 Blue Ocean Discovery & Strict Zero-Decay Invariant
+
+$$\text{Blue Ocean Score} = \frac{\text{RPI}_{\text{shrunken}}}{1 + \text{Supply}_{14\text{d}}}$$
+
+Every topic with $n \ge 2$ is classified into a 2×2 demand/supply quadrant (`blue_ocean`, `red_ocean`, `emerging`, `saturated`). Crucially, **age decay is strictly excluded** from `blueOceanScore` and `shrunkenRpi` so proven evergreen topics never lose opportunity rank over time — enforced by AST and source assertions in `test_phase1_6.py::test_blue_ocean_production_code_invariant`.
+
+### 4.3 Velocity-Weighted RPI ($\text{VRPI}$) for Fresh Drop Ranking
+To compare a 2-day-old upload fairly against a 20-day-old upload in live activity feeds and Outlier Radar:
+
+$$V = \frac{\text{Views}}{\max(0.04,\ \text{DaysSincePublish})}, \qquad \text{VRPI}_{\text{raw}} = \frac{V}{\max(1,\ \text{BaselineViews} / 30)}$$
+
+$$\text{VRPI} = \text{VRPI}_{\text{raw}} \cdot \begin{cases} 1.0 & \text{if Age} \le 7\text{d} \\ \dfrac{1}{\sqrt{1 + (\text{Age} - 7) / 21}} & \text{if Age} > 7\text{d} \end{cases}$$
+
+### 4.4 Competitive Moats, Copycats & Timing Forensics
+- **Jaccard Moat & Overlap (`nlp-topics.js`):** Compares normalized title tokens across tracked channels to identify **Shared Overlap**, **Competitor Monopoly Topics**, **Unique Moats**, and **Traffic Shadow / Collision** windows ($\pm 24\text{h}$ overlaps from larger competitors).
+- **Shorts Classification (`server.py:classify_is_short` + `state.js:isYouTubeShort`):** Accounts for YouTube Data API's letterboxed `1280×720` Shorts thumbnails by inspecting duration (`≤ 62s`), `#short`/`#shorts` tags (up to `183s`), and portrait thumbnail aspect ratios.
+- **Publishing Timing Forensics (`timing.js`):** Filters out immature launch spikes (`< 3d`) and old SEO decay (`> 180d`), progressively unlocking a 7-day strip (≥ 10 uploads) and 7×12 timezone-normalized hourly heatmap (≥ 30 uploads with confidence hatching).
+
+---
+
+## 5. Backend Resilience & Hybrid Data Pipeline
+
+- **Hybrid Drop Discovery:** Combines zero-quota Google WebSub (PubSubHubbub Atom XML webhooks on `/api/webhooks/youtube-sub`) with a resilient uploads-playlist polling fallback (`/api/cron/poll-channels-fallback`, 1 unit per channel poll).
+- **Pacific Time Quota Ledger & 85% Circuit Breaker:** Tracks API unit consumption on US Pacific Time (`America/Los_Angeles` via Python `zoneinfo`, handling PST/PDT automatically) and throttles non-essential background backfills above 85% daily quota while protecting T+24h and T+168h milestone snapshots against survivorship bias.
+- **Supabase Cloud Persistence + `pgvector` HNSW:** Stores channels, videos, snapshot schedules (`T+2h`, `T+24h`, `T+168h`), range-partitioned `video_snapshots_v4`, materialized views (`channel_baselines_v2m_168h`), and 384-d FastEmbed (`all-MiniLM-L6-v2`) embeddings indexed with HNSW (`m=16`, `ef_construction=64`).
+- **Thumbnail Proxy & Fallback Chain (`server.py:/api/img-proxy` + `state.js:ytThumbError`):** Proxies `ytimg.com` / `ggpht.com` / `googleusercontent.com` assets with a 1-hour server memory cache, stepping automatically from primary thumbnail → `hqdefault.jpg` → `mqdefault.jpg` → styled `.vid-thumb-fallback` placeholder so broken black frames never appear.
+
+---
+
+## 6. Design System, Motion & Frontend Architecture
+
+- **Visual Tokens ([variables.css](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/css/variables.css), [studio-overhaul.css](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/css/studio-overhaul.css)):**
+  - Surfaces: Warm Obsidian `#08080a`, `#111114`, `#17171c` with crisp subtle hairline borders.
+  - Accents: Studio Vermilion (`#ff3b30`), Amber (`#f59e0b`), Emerald (`#10b981`).
+  - Typography: `Instrument Serif` (italic display emphasis), `Plus Jakarta Sans` (clean UI & copy), `JetBrains Mono` (tabular metrics & timestamps).
+- **Cinema Motion Engine ([reveal.js](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/js/ui/reveal.js), [main.js](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/js/main.js)):**
+  - `document.startViewTransition()` on primary route navigation (`sp()`).
+  - Top `#scrollProgressBar`, hero backdrop `--py` parallax, masked `.scroll-text` reveals, progressive `.scroll-fill-text` illumination, pointer-tracked `.spot-card` radial spotlights, `.btn-acc` diagonal hover sheen, and spring/slide modal transitions — all honoring `@media (prefers-reduced-motion: reduce)`.
+- **Zero-Build Reactive State ([state.js](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/js/state.js), [api.js](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/js/api.js)):**
+  - `DeepReactiveStore` uses a `WeakMap` Proxy and `requestAnimationFrame` batching for glitch-free 60fps updates; `_hydrateEnrichRecord()` ensures `localStorage` caches restore `longForm`, `medianViews`, `sp30`, `vids30d`, `engagement`, and `latestVpd` immediately on reload.
+- **Accessible & Mobile-Ready:** Full keyboard navigation (`⌘K`/`Ctrl+K`, `1–4`, `?`, `Esc` from any focused input or open dropdown) and responsive layout verified down to `390×844` with zero horizontal overflow.
+
+---
+
+## 7. API & Codebase Reference
+
+### Key Backend Endpoints (`server.py`)
+| Category | Endpoints | Purpose |
+| :--- | :--- | :--- |
+| **Channels & Videos** | `GET /api/channels`, `POST /api/channels/add`, `DELETE /api/channels/<id>`, `POST /api/channels/<id>/refresh`, `POST /api/channels/<id>/set-primary`, `GET /api/channels/<id>/videos`, `GET /api/channels/<id>/videos/full`, `GET /api/channels/search-suggest` | Cohort management, cached ingestion, autocomplete & full video catalogs |
+| **Gemini AI & Settings** | `GET/POST /api/settings/ai`, `POST /api/settings/ai/test`, `GET/POST /api/settings/get-webhook` & `/save-webhook`, `POST /api/settings/test-webhook` | Free-tier Gemini API config (masked key reads), connection verification & Discord/Slack alerts |
+| **Creator Co-Pilot** | `POST /api/ai/video-blueprint`, `POST /api/ai/channel-coach`, `POST /api/llm/generate-titles`, `POST /api/intelligence/score-title`, `POST /api/mine-voids-batch` | Format-aware blueprints, 3-move coaching, archetype synthesis, CTR scoring & void mining |
+| **Analytics & Topics** | `POST /api/topics/semantic-clusters`, `POST /api/topics/estimate-credibility`, `POST /api/recalculate-topic-metrics`, `GET /api/velocity/trending`, `GET /api/channel-baselines`, `POST /api/videos/sync` | FastEmbed clustering, Bühlmann $K$ estimation, Blue Ocean metrics & Supabase syncing |
+| **Discovery & Cron** | `GET/POST /api/webhooks/youtube-sub`, `GET/POST /api/cron/poll-channels-fallback`, `GET/POST /api/cron/process-snapshots`, `GET/POST /api/cron/refresh-baselines`, `GET/POST /api/cron/check-outliers`, `POST /api/cron/snapshot-velocity` | WebSub push, playlist poll fallback, snapshot workers & automated breakout webhooks |
+| **Utilities** | `GET /api/img-proxy`, `GET /api/export/csv`, `GET /api/snapshots`, `GET /ping` | Cached image proxy, CSV export, longitudinal snapshots & health check |
+
+### Repository Map
+- `server.py` — Flask server, YouTube Data API v3 integration, Supabase persistence, WebSub/cron workers, Gemini AI & statistical estimators.
+- `test_phase1_6.py` — Automated pytest suite (**22/22 tests**) validating WebSub, polling fallback, Bühlmann $K=15$ credibility shrinkage, mathematical invariants, safe AI key redaction, Video Blueprints, and AI Channel Coach.
+- `scripts/` — SQL migrations (`schema_v2.sql`, `migration_pgvector.sql`, `migration_v4_schema.sql`) and utility scripts (`apply_phase1_skin.py`, `backfill_videos.py`, `build_inventory.py`).
+- `static/index.html`, `static/style.css`, `static/img/*`, `static/css/*`, `static/js/*` — Modular frontend shell, Studio Overhaul styling, custom 16:9 studio assets, and 19 ES6 JavaScript modules.
+
+---
+
+## 8. Verification Status
+
+| Check | Result | Scope |
+| :--- | :--- | :--- |
+| **JavaScript Syntax (`node --check`)** | **19 / 19 Passed** | Every file under `static/js/` |
+| **Backend Automated Suite (`pytest`)** | **22 / 22 Passed** | `test_phase1_6.py` (including statistical invariant + AI Co-Pilot tests) |
+| **Live Browser QA (`1440×900` & `390×844`)** | **0 Console Errors · 0 HTTP ≥ 400** | Overview, Competitors + Deep Dive, Ideas + Heat Matrix, Studio (Title Sculptor, Video Blueprint, Pipeline), Settings (`Gemini AI`), AI Channel Coach, Command Palette (`Ctrl+K`), and Mobile `390×844` responsiveness |
