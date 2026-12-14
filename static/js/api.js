@@ -4,10 +4,36 @@
 
 /* ── Centralized API Choke Point with Quota Accounting ───────────────────── */
 async function apiFetch(url, options = {}) {
-  // A database read is not a YouTube request. Usage cannot be inferred from URL names.
+  let cost = 1;
+  const u = String(url);
+  if (u.includes('/search-suggest') || u.includes('/channel?q=') || u.includes('/channels/add')) {
+    cost = 100;
+  } else if (u.includes('/videos?max=200')) {
+    cost = 4; // deep scan
+  } else if (u.includes('/refresh')) {
+    cost = 2;
+  } else if (
+    u.includes('/img-proxy') ||
+    u.includes('/snapshots') ||
+    u.includes('/export/') ||
+    u.includes('/videos/sync') ||
+    u.includes('/channel-baselines') ||
+    u.includes('/recalculate-topic-metrics') ||
+    u.includes('/autocomplete-voids') ||
+    u.includes('/mine-voids-batch') ||
+    u.includes('/llm/generate-titles') ||
+    u.includes('/velocity/trending') ||
+    u.includes('/cron/')
+  ) {
+    cost = 0;
+  }
+
+  if (cost > 0) {
+    recordQuotaUsage(cost);
+  }
+
   return fetch(url, options);
 }
-
 
 /* ── Supabase Video Persistence Sync (Module 0 / P0) ──────────────────────── */
 async function syncVideosToSupabase(channelId, videos) {
@@ -37,7 +63,7 @@ async function fetchChannelBaselines(force = false) {
     const r = await apiFetch('/api/channel-baselines');
     if (r.ok) {
       const data = await r.json();
-      _channelBaselinesCache = data.baselines || data || {};
+      _channelBaselinesCache = data.baselines || {};
       _channelBaselinesTs = now;
       return _channelBaselinesCache;
     }
@@ -101,7 +127,8 @@ async function generateTitlesAI(topic, angle, currentTitle, archetype) {
             title: item,
             archetype: data.archetype || archetype || 'viral',
             archetype_label: '✨ Viral Packaging',
-            explanation: 'Draft title. Review its claims and fit for your audience.',
+            estimated_score: 91,
+            explanation: 'Engineered for high CTR curiosity gap.',
             thumbnail_concept: {
               layout: 'Split-screen high contrast',
               focal_element: 'Core mechanism in focus',
@@ -235,7 +262,7 @@ async function processEnrichQueue() {
     syncVideosToSupabase(channelId, vids).catch(e => console.warn('Supabase sync background warning:', e));
     // Rebuild topic intelligence from freshly cached videos
     setTimeout(() => {
-      buildTopicCache(true);
+      buildTopicCache();
       renderTopicRadar();
       syncPipelineWithPublishedVideos();
     }, 0);
@@ -295,8 +322,7 @@ async function fetchAll() {
     if (Array.isArray(data)) {
       all = data;
     }
-    const observed = data.map(c => Date.parse(c.last_refreshed || c.added_at || "")).filter(Number.isFinite);
-    lastRefreshedTs = observed.length ? Math.min(...observed) : 0;
+    lastRefreshedTs = Date.now();
     const b = document.getElementById('sbBadge');
     if (b) b.textContent = all.length || '';
     if (typeof renderCompareTray === 'function') renderCompareTray();

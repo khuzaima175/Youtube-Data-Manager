@@ -1,7 +1,5 @@
 # ⚡ YT Tracker — YouTube Competitive Intelligence & Growth Studio (v5.0)
 
-> The current interface uses **Home, Find ideas, Video brief, My plan, and Competitors**. Read [the current workspace guide](docs/CREATOR_WORKSPACE.md) for its behavior, saved-work migration, optional cloud sync, and verification commands. The engine specifications below include historical interfaces; the visible topic workflow now uses explicitly labeled keyword analysis and shared calculations.
-
 A production-grade, full-spectrum competitive intelligence platform and creator workflow suite for YouTube creators. Built with a calm, disciplined **Linear / Raycast-grade dark workspace aesthetic** (`#0b0c0e` dark surfaces, desaturated indigo `#6672f5` accent, tabular typography, Lucide vector icons), a modular **Flask & Vanilla ES6+ JS** architecture, cloud PostgreSQL persistence via **Supabase** with `pgvector` & `HNSW` indexing, and a **Hybrid Discovery Engine** combining zero-quota Google WebSub push feeds with an automated polling fallback.
 
 ---

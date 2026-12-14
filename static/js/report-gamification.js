@@ -647,13 +647,6 @@ function serializeStateToHash() {
   const activePageEl = document.querySelector('.page.on');
   const pageId = activePageEl ? activePageEl.id.replace('page-', '') : 'dash';
   params.set('view', pageId);
-  if (window.CreatorData && pageId === 'radar') {
-    const state=CreatorData.state;
-    if(state.selectedTopic)params.set('cw_topic',state.selectedTopic);
-    if(state.query)params.set('query',state.query);
-    params.set('range',String(state.range));params.set('format',state.format);
-  }
-  if(pageId==='brief' && window.CreatorWorkspace?.briefId)params.set('brief_id',CreatorWorkspace.briefId);
 
   // Deep dive open
   if (ddChannelId) {

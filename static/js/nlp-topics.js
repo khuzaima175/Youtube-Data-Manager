@@ -44,8 +44,7 @@ function topicFreqMap(videos) {
 
 function getChannelMedianBaseline(chId) {
   if (_channelBaselinesCache && _channelBaselinesCache[chId]) {
-    const value = _channelBaselinesCache[chId];
-    return typeof value === "number" ? value : value.median;
+    return _channelBaselinesCache[chId];
   }
   const en = _enrichCache[chId];
   const longForm = en?.longForm || [];
@@ -69,8 +68,8 @@ function buildTopicCache(force = false) {
   all.forEach(ch => {
     const en = _enrichCache[ch.id];
     if (!en || !en.vids) return;
-    perChVids[ch.id] = en.vids.filter(v => !isYouTubeShort(v));
-    perChVids[ch.id].forEach(v => allVids.push({ ...v, _chId: ch.id }));
+    perChVids[ch.id] = en.vids;
+    en.vids.forEach(v => allVids.push({ ...v, _chId: ch.id }));
   });
 
   if (!allVids.length) return;
@@ -129,7 +128,7 @@ function buildTopicCache(force = false) {
     v._rawVrpi = parseFloat(rawVrpi.toFixed(2));
     v._isBreakout = isBreakout;
 
-    new Set(toks).forEach(t => {
+    toks.forEach(t => {
       if (!topicMap.has(t)) {
         topicMap.set(t, {
           topic: t, n: 0, totalViews: 0, totalEng: 0, engCount: 0,
@@ -229,7 +228,7 @@ function buildTopicCache(force = false) {
       const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
       const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
       const pub = new Date(v.published_at || v.date || 0).getTime();
-      new Set(toks).forEach(t => {
+      toks.forEach(t => {
         if (!finalTopics.has(t)) return;
         if (!chMap.has(t)) chMap.set(t, { n: 0, totalViews: 0, totalEng: 0, engCount: 0, lastUsed: 0 });
         const s = chMap.get(t);
@@ -267,7 +266,7 @@ function buildTopicCache(force = false) {
 function loadTopicCacheFromStorage() {
   try {
     const raw = JSON.parse(localStorage.getItem('yt_topic_cache') || 'null');
-    if (!raw || Date.now() - raw.ts > 7 * 864e5) return false;
+    if (!raw || Date.now() - raw.ts > 7 * 864e5 * 1000) return false;
     _topicCache.topics = new Map(raw.topics);
     _topicCache.perChannel = new Map(raw.perChannel.map(([id, entries]) => [id, new Map(entries)]));
     _topicCache.ts = raw.ts;
@@ -329,7 +328,7 @@ async function topicDeepScan(chId) {
   const DEEP_KEY = 'yt_deepscan_' + chId;
   try {
     const cached = JSON.parse(localStorage.getItem(DEEP_KEY) || 'null');
-    if (cached && Date.now() - cached.ts < 7 * 864e5) {
+    if (cached && Date.now() - cached.ts < 7 * 864e5 * 1000) {
       _enrichCache[chId] = { ..._enrichCache[chId], vids: cached.vids, deepScanned: true };
       buildTopicCache();
       toast('Using cached deep scan (7-day)', 's');
@@ -339,7 +338,7 @@ async function topicDeepScan(chId) {
   // Disable button during fetch
   const btn = document.querySelector(`[onclick*="topicDeepScan('${chId}')"]`);
   if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
-  toast('Deep scanning… (up to 200 uploads)', '');
+  toast('Deep scanning… (~4 API units)', '');
   try {
     const r = await apiFetch(`/api/channels/${chId}/videos?max=200`);
     const vids = await r.json();
@@ -1253,7 +1252,7 @@ function topicAlerts_check(ch, newVids) {
       });
     });
 
-    new Set(toks).forEach(t => {
+    toks.forEach(t => {
       const stat = _topicCache.topics.get(t);
       if (!stat || (stat.momentum || 0) < 2 || ch.id === primary.id) return;
       const dk = `opp:${t}:${todayKey}`;

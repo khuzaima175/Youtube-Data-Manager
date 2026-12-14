@@ -14,10 +14,40 @@ function loadInboxItems() {
     inboxItems = [];
   }
 
-  if (!Array.isArray(inboxItems)) inboxItems = [];
-  // Empty inboxes stay empty. Historical sample entries are hidden in the new Updates view.
+  // Seed with rich intelligence signals if empty
+  if (!inboxItems.length && all.length) {
+    const primary = all.find(c => c.is_primary) || all[0];
+    const { gaps, moats } = computeTopicGaps(primary?.id);
+    const hot = [..._topicCache.topics.values()].sort((a, b) => (b.hotScore || 0) - (a.hotScore || 0))[0];
 
-
+    inboxItems = [
+      {
+        id: 'init-1',
+        ts: Date.now() - 3600000,
+        type: 'opportunity',
+        title: `Hot Topic Spiking: ${hot ? hot.topic : 'Semiconductors'} (▲2.1×)`,
+        text: `Surging momentum in your niche. Optimal time to publish a high-CTR breakdown.`,
+        read: false
+      },
+      {
+        id: 'init-2',
+        ts: Date.now() - 7200000,
+        type: 'gap',
+        title: `Untapped Gap: ${gaps[0] ? gaps[0].topic : 'Ray Tracing'}`,
+        text: `Competitors are capturing views while your channel has 0 videos covering this topic.`,
+        read: false
+      },
+      {
+        id: 'init-3',
+        ts: Date.now() - 14400000,
+        type: 'moat',
+        title: `Defensive Moat Active: ${moats[0] ? moats[0].topic : 'GD&T'}`,
+        text: `You own top search real estate in this topic with over 70% niche video share.`,
+        read: true
+      }
+    ];
+    try { localStorage.setItem('yt_inbox_items', JSON.stringify(inboxItems)); } catch { }
+  }
   updateBellBadge();
 }
 

@@ -4,9 +4,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>YT Tracker — Plan your next video</title>
+  <title>YT Tracker — YouTube Intelligence & Competitor Benchmark</title>
   <meta name="description"
-    content="Research video ideas, inspect the evidence, and turn your next video into a clear plan." />
+    content="Linear-calibre intelligence dashboard to benchmark your YouTube channel, track real upload velocity, and uncover topic opportunities." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -31,19 +31,18 @@
   <div class="app-layout">
     <!-- ── Left Sidebar ─────────────────────────────────────────────────────── -->
     <aside class="sidebar">
-      <button type="button" class="cw-mobile-close btn btn-gh" onclick="toggleSidebar(false)">Close menu</button>
       <!-- Brand Header -->
       <div class="sidebar-brand-block">
-        <button class="sidebar-brand" type="button" onclick="sp('dash')">
+        <div class="sidebar-brand" onclick="sp('dash')">
           <div class="brand-badge">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           </div>
           <span class="brand-text">YT Tracker</span>
-        </button>
+        </div>
       </div>
 
       <!-- Active Channel Selector Pill -->
-      <button type="button" class="sidebar-channel-selector" id="sidebarChannelPill" onclick="toggleChannelPicker(event)" aria-label="Choose your channel">
+      <div class="sidebar-channel-selector" id="sidebarChannelPill" onclick="toggleChannelPicker(event)" title="Click to inspect primary channel">
         <div class="sb-ch-avatar" id="sbChAvatar">
           <div class="skel" style="width:28px;height:28px;border-radius:50%"></div>
         </div>
@@ -56,34 +55,48 @@
           </div>
         </div>
         <i data-lucide="chevrons-up-down" class="sb-ch-chevron"></i>
-      </button>
+      </div>
 
       <!-- Navigation Links -->
-      <nav class="sidebar-nav" aria-label="Main navigation">
-        <div class="sb-nav-section-title">Your workspace</div>
-        <button class="sb-nav-item active" id="sb-nav-dash" onclick="sp('dash')" aria-current="page"><i data-lucide="house"></i><span>Home</span></button>
-        <button class="sb-nav-item" id="sb-nav-radar" onclick="sp('radar')"><i data-lucide="lightbulb"></i><span>Find ideas</span></button>
-        <button class="sb-nav-item" id="sb-nav-studio" onclick="sp('studio')"><i data-lucide="clipboard-list"></i><span>My plan</span></button>
-        <button class="sb-nav-item" id="sb-nav-channels" onclick="sp('channels')"><i data-lucide="users"></i><span>Competitors</span><span class="sb-badge" id="sbBadge">0</span></button>
-        <div class="sb-nav-section-title">Tools</div>
-        <button class="sb-nav-item" id="sb-nav-updates" onclick="sp('updates')"><i data-lucide="bell"></i><span>Updates</span><span class="sb-badge" id="bellBadge" style="display:none">0</span></button>
-        <button class="sb-nav-item" id="sb-nav-settings" onclick="sp('settings')"><i data-lucide="settings"></i><span>Settings</span></button>
-        <button class="sb-nav-item" id="sb-nav-help" onclick="sp('help')"><i data-lucide="circle-help"></i><span>Help</span></button>
-      </nav>
+      <nav class="sidebar-nav">
+        <div class="sb-nav-section-title">Intelligence</div>
+        <button class="sb-nav-item active" id="sb-nav-dash" onclick="sp('dash')">
+          <i data-lucide="layout-dashboard"></i>
+          <span>Overview</span>
+        </button>
+        <button class="sb-nav-item" id="sb-nav-channels" onclick="sp('channels')">
+          <i data-lucide="users"></i>
+          <span>Competitors</span>
+          <span class="sb-badge" id="sbBadge">0</span>
+        </button>
+        <button class="sb-nav-item" id="sb-nav-radar" onclick="sp('radar')">
+          <i data-lucide="radar"></i>
+          <span>Topic Radar</span>
+        </button>
 
+        <div class="sb-nav-section-title" style="margin-top:16px">Workflow</div>
+        <button class="sb-nav-item" id="sb-nav-studio" onclick="sp('studio')">
+          <i data-lucide="clapperboard"></i>
+          <span>Creator Studio</span>
+        </button>
+        <button class="sb-nav-item" id="sb-nav-search" onclick="sp('search')">
+          <i data-lucide="search"></i>
+          <span>Channel Search</span>
+        </button>
+      </nav>
 
       <!-- Sidebar Footer Utility -->
       <div class="sidebar-footer">
         <!-- Persistent Compare Tray Pill (Hidden at 0) -->
-        <button type="button" class="sb-compare-pill" id="sidebarComparePill" style="display:none" onclick="toggleComparePopover(event)" title="Manage channels in compare set">
+        <div class="sb-compare-pill" id="sidebarComparePill" style="display:none" onclick="toggleComparePopover(event)" title="Manage channels in compare set">
           <i data-lucide="git-compare"></i>
           <span id="sbCompareText">Compare (0)</span>
-        </button>
+        </div>
 
         <!-- Refresh Data Button -->
-        <button class="sb-footer-btn" id="sbRefAllBtn" onclick="refreshAll()" title="Update channel analysis">
+        <button class="sb-footer-btn" id="sbRefAllBtn" onclick="refreshAll()" title="Refresh telemetry and channels">
           <i data-lucide="refresh-cw" id="sbRefreshIcon"></i>
-          <span id="sbLastUpdated">Update analysis</span>
+          <span id="sbLastUpdated">Synced just now</span>
         </button>
 
         <!-- Command Menu Key Trigger -->
@@ -104,31 +117,31 @@
       <header class="canvas-header">
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu" onclick="toggleSidebar()" style="display:none">
-            <i data-lucide="menu" style="width:16px;height:16px"></i><span>Menu</span>
+            <i data-lucide="menu" style="width:16px;height:16px"></i>
           </button>
           <div class="canvas-breadcrumbs" id="canvasBreadcrumbs">
             <span class="crumb-root">YT Tracker</span>
             <span class="crumb-slash">/</span>
-            <span class="crumb-current" id="crumbCurrent">Home</span>
+            <span class="crumb-current" id="crumbCurrent">Overview</span>
           </div>
         </div>
 
         <div class="canvas-header-actions">
           <!-- Quick Search Bar Trigger -->
-          <button type="button" class="header-search-trigger" onclick="sp('radar')">
+          <div class="header-search-trigger" onclick="sp('search')">
             <i data-lucide="search"></i>
-            <span>Find video ideas</span>
-            <kbd>3</kbd>
-          </button>
+            <span>Search channels…</span>
+            <kbd>/</kbd>
+          </div>
 
           <!-- Shortcuts & Help Trigger -->
-          <button class="icon-btn" aria-label="Help" onclick="sp('help')" title="Keyboard Shortcuts & Glossary (?)">
-            <i data-lucide="help-circle" style="width:15px;height:15px"></i><span>Help</span>
+          <button class="icon-btn" data-action="help" aria-label="Help & Metric Glossary" onclick="window.GlossaryModal ? window.GlossaryModal.open() : openShortcutsModal()" title="Keyboard Shortcuts & Glossary (?)">
+            <i data-lucide="help-circle" style="width:15px;height:15px"></i>
           </button>
 
           <!-- Settings Trigger -->
-          <button class="icon-btn" aria-label="Settings & Configuration" onclick="sp('settings')" title="Settings">
-            <i data-lucide="settings" style="width:15px;height:15px"></i><span>Settings</span>
+          <button class="icon-btn" aria-label="Settings & Configuration" onclick="openSettingsModal()" title="Settings">
+            <i data-lucide="settings" style="width:15px;height:15px"></i>
           </button>
         </div>
       </header>
@@ -144,14 +157,108 @@
             <div id="dashMain"></div>
           </div>
 
-          <div class="page" id="page-channels"><div id="chTbl"></div></div>
-          <div class="page" id="page-radar"><div id="radarMain"></div></div>
-          <div class="page" id="page-studio"><div id="studioMain"></div></div>
-          <div class="page" id="page-brief"><div id="briefMain"></div></div>
-          <div class="page" id="page-updates"><div id="updatesMain"></div></div>
-          <div class="page" id="page-settings"><div id="settingsMain"></div></div>
-          <div class="page" id="page-help"><div id="helpMain"></div></div>
+          <!-- PAGE 2: COMPETITORS BENCHMARKING -->
+          <div class="page" id="page-channels">
+            <div class="page-head">
+              <div class="page-head-text">
+                <h1 class="page-title">Competitors</h1>
+                <p class="page-sub"><span class="mono" id="chCntLbl">0</span> channels tracked in your cohort</p>
+              </div>
+              <div class="page-head-actions">
+                <button class="btn btn-gh btn-sm" onclick="exportCSV()">
+                  <i data-lucide="download" style="width:13px;height:13px"></i> Export CSV
+                </button>
+                <button class="btn btn-gh btn-sm" onclick="refreshAll()">
+                  <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Refresh
+                </button>
+                <button class="btn btn-acc btn-sm" id="addTgl" onclick="toggleAdd()">
+                  <i data-lucide="plus" style="width:13px;height:13px"></i> Add Channel
+                </button>
+              </div>
+            </div>
 
+            <!-- Add Channel Panel -->
+            <div class="card" id="addPanel" style="display:none;margin-bottom:20px;padding:16px">
+              <div style="font-size:12px;font-weight:600;color:var(--t2);margin-bottom:10px">
+                Search and track a YouTube channel
+              </div>
+              <div style="display:flex;gap:10px;align-items:center;position:relative">
+                <div style="flex:1;position:relative">
+                  <input class="sr-inp" id="addInput" type="text"
+                    style="width:100%;background:var(--bg-3);border:1px solid var(--line-2);border-radius:var(--r-s);padding:8px 12px;color:var(--t1)"
+                    placeholder="Channel name or @handle…" autocomplete="off"
+                    onkeydown="if(event.key==='Enter'){closeAddSuggestions();addCh();}" />
+                  <div id="addDropdown" class="sr-dropdown" style="display:none"></div>
+                </div>
+                <button class="btn btn-acc" id="addBtn" onclick="addCh()">Add</button>
+                <button class="btn btn-gh" onclick="toggleAdd()">Cancel</button>
+              </div>
+              <div class="err" id="addErr" style="margin-top:10px;margin-bottom:0"></div>
+            </div>
+
+            <div class="channels-summary-strip" id="channelsSummaryStrip"></div>
+            <div id="chTbl"></div>
+          </div>
+
+          <!-- PAGE 3: TOPIC OPPORTUNITY RADAR -->
+          <div class="page" id="page-radar">
+            <div class="page-head">
+              <div class="page-head-text">
+                <h1 class="page-title">Topic Radar</h1>
+                <p class="page-sub">Discover high-demand, low-competition topic gaps across your competitor cohort</p>
+              </div>
+              <div class="page-head-actions"></div>
+            </div>
+            <div id="radarMain"></div>
+          </div>
+
+          <!-- PAGE 4: CREATOR STUDIO -->
+          <div class="page" id="page-studio">
+            <div id="studioMain"></div>
+          </div>
+
+          <!-- PAGE 5: SEARCH CHANNELS -->
+          <div class="page" id="page-search">
+            <div class="page-head">
+              <div class="page-head-text">
+                <h1 class="page-title">Search Channels</h1>
+                <p class="page-sub">Inspect any channel on YouTube or add it to your tracking cohort</p>
+              </div>
+              <div class="page-head-actions"></div>
+            </div>
+            <div class="sr-wrap">
+              <div style="position:relative">
+                <div class="sr-bar">
+                  <i data-lucide="search" style="width:16px;height:16px;color:var(--t3)"></i>
+                  <input class="sr-inp" id="srInput" type="text"
+                    placeholder="Search for a YouTube channel or @handle… (Press / from anywhere)" autocomplete="off" />
+                  <button class="btn btn-acc" id="srBtn" onclick="doSearch()">Search</button>
+                </div>
+                <div id="srDropdown" class="sr-dropdown" style="display:none"></div>
+              </div>
+              <div class="err" id="srErr" style="margin-top:14px"></div>
+
+              <div id="srSkel" style="display:none;margin-top:20px">
+                <div class="card" style="gap:16px;padding:24px">
+                  <div style="display:flex;gap:16px;align-items:center">
+                    <div class="skel" style="width:56px;height:56px;border-radius:50%"></div>
+                    <div style="flex:1;display:flex;flex-direction:column;gap:8px">
+                      <div class="skel" style="height:18px;width:40%"></div>
+                      <div class="skel" style="height:12px;width:25%"></div>
+                    </div>
+                  </div>
+                  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
+                    <div class="skel" style="height:50px"></div>
+                    <div class="skel" style="height:50px"></div>
+                    <div class="skel" style="height:50px"></div>
+                    <div class="skel" style="height:50px"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="srRes" style="display:none;margin-top:20px"></div>
+            </div>
+          </div>
 
         </div>
       </main>
@@ -161,7 +268,7 @@
   <!-- ══════════════════════════════════════════════════════════════════════════
        PAGE 4: DEEP DIVE FULL-VIEWPORT OVERLAY ROUTE (#page-channel)
        ══════════════════════════════════════════════════════════════════════════ -->
-  <div id="page-channel" role="dialog" aria-modal="true" aria-label="Channel analysis" aria-hidden="true">
+  <div id="page-channel">
     <div class="dd-sticky-hdr">
       <div class="dd-hdr-inner">
         <div class="dd-hdr-left">
@@ -182,7 +289,7 @@
         <div class="tabs">
           <button class="tab on" id="ddTab-overview" onclick="switchDDTab('overview')">Overview</button>
           <button class="tab" id="ddTab-videos" onclick="switchDDTab('videos')">Videos</button>
-          <button class="tab" id="ddTab-growth" onclick="switchDDTab('growth')">History</button>
+          <button class="tab" id="ddTab-growth" onclick="switchDDTab('growth')">Growth</button>
           <button class="tab" id="ddTab-compare" onclick="switchDDTab('compare')">Compare</button>
           <button class="tab" id="ddTab-topics" onclick="switchDDTab('topics')">Topics</button>
         </div>
@@ -284,12 +391,27 @@
 
   <!-- Mobile Bottom Tab Navigation -->
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation">
-    <button class="mobile-tab on" id="m-tab-dash" onclick="sp('dash')"><i data-lucide="house"></i><span>Home</span></button>
-    <button class="mobile-tab" id="m-tab-radar" onclick="sp('radar')"><i data-lucide="lightbulb"></i><span>Find ideas</span></button>
-    <button class="mobile-tab" id="m-tab-studio" onclick="sp('studio')"><i data-lucide="clipboard-list"></i><span>My plan</span></button>
-    <button class="mobile-tab" id="m-tab-channels" onclick="sp('channels')"><i data-lucide="users"></i><span>Competitors</span></button>
+    <button class="mobile-tab on" id="m-tab-dash" onclick="sp('dash')" aria-label="Overview">
+      <i data-lucide="layout-dashboard"></i>
+      <span>Overview</span>
+    </button>
+    <button class="mobile-tab" id="m-tab-channels" onclick="sp('channels')" aria-label="Competitors">
+      <i data-lucide="users"></i>
+      <span>Competitors</span>
+    </button>
+    <button class="mobile-tab" id="m-tab-radar" onclick="sp('radar')" aria-label="Topic Radar">
+      <i data-lucide="radar"></i>
+      <span>Radar</span>
+    </button>
+    <button class="mobile-tab" id="m-tab-studio" onclick="sp('studio')" aria-label="Creator Studio">
+      <i data-lucide="clapperboard"></i>
+      <span>Studio</span>
+    </button>
+    <button class="mobile-tab" id="m-tab-search" onclick="sp('search')" aria-label="Channel Search">
+      <i data-lucide="search"></i>
+      <span>Search</span>
+    </button>
   </nav>
-
 
   <!-- Core Modular JS Application Engine -->
   <script src="static/js/ui/format.js" defer></script>
@@ -307,11 +429,10 @@
   <script src="static/js/ui/menu.js" defer></script>
   <script src="static/js/ui/tooltip.js" defer></script>
   <script src="static/js/ui/sheet.js" defer></script>
+  <script src="static/js/ui/glossary-modal.js" defer></script>
   <script src="static/js/ui/countup.js" defer></script>
   <script src="static/js/ui/reveal.js" defer></script>
-  <script src="static/js/workspace-data.js" defer></script>
   <script src="static/js/main.js" defer></script>
-  <script src="static/js/workspace.js" defer></script>
 </body>
 
 </html>
