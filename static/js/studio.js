@@ -134,11 +134,11 @@ function scoreTitle(title) {
 
   const totalScore = Math.min(100, lenScore + topicScore + hookScore + structScore);
 
-  // Missing trending tokens
+  // Suggested niche keywords (always surface best relevant tokens from tracked niche)
   const titleToks = new Set(toks);
   const missingHotTokens = [..._topicCache.topics.values()]
-    .filter(stat => !titleToks.has(stat.topic) && (stat.momentum || 0) >= 1.2)
-    .sort((a, b) => (b.momentum || 0) - (a.momentum || 0))
+    .filter(stat => stat.topic && stat.topic.length >= 3 && !titleToks.has(stat.topic) && !t.toLowerCase().includes(stat.topic.toLowerCase()))
+    .sort((a, b) => (b.n >= 2 ? 1 : 0) - (a.n >= 2 ? 1 : 0) || ((b.momentum || 0) >= 1.1 ? 1 : 0) - ((a.momentum || 0) >= 1.1 ? 1 : 0) || (b.blueOceanScore || 0) - (a.blueOceanScore || 0) || (b.avgViews || 0) - (a.avgViews || 0))
     .slice(0, 6);
 
   // Mobile Fold & Hook Position Analysis (Phase 2)
@@ -231,6 +231,7 @@ function onTitleLabInput(val) {
   const labelLenEl = document.getElementById('tlLabelLen');
   const labelStructEl = document.getElementById('tlLabelStruct');
   const feedbackEl = document.getElementById('tlFeedback');
+  const tokensWrapEl = document.getElementById('tlMissingTokensWrap');
 
   if (scoreNumEl) scoreNumEl.textContent = res.score;
   if (scoreRatingEl) {
@@ -254,6 +255,11 @@ function onTitleLabInput(val) {
   if (labelHookEl) labelHookEl.textContent = `Curiosity Hook (${res.hookScore}/25)`;
   if (labelStructEl) labelStructEl.textContent = `Clarity (${res.structScore}/15)`;
   if (feedbackEl) feedbackEl.textContent = res.lenFeedback;
+  if (tokensWrapEl) {
+    tokensWrapEl.innerHTML = res.missingHotTokens.length
+      ? res.missingHotTokens.map(tok => `<button type="button" class="btn btn-gh btn-sm" style="padding:4px 9px;font-size:11.5px" onclick="appendTokenToTitle('${esc(tok.topic)}')">+ ${esc(tok.topic)}</button>`).join('')
+      : '<span style="font-size:12px;color:var(--text-3)">Track competitor videos in Competitors to see niche keywords here.</span>';
+  }
 
   // Real-time Mobile Feed Simulator updates
   const mobileThumbTextEl = document.getElementById('ytMobileThumbText');
@@ -291,7 +297,7 @@ function appendTokenToTitle(token) {
   const input = document.getElementById('titleLabInput');
   if (!input) return;
   const cur = input.value.trim();
-  const next = cur ? `${cur} (${token})` : token;
+  const next = cur ? `${cur} ${token}` : token;
   input.value = next;
   input.focus();
   onTitleLabInput(next);
@@ -422,12 +428,15 @@ function capWords(str) {
 
 function useIdeaInTitleLab(title) {
   titleLabDraft = title;
+  studioSubTab = 'lab';
   const input = document.getElementById('titleLabInput');
   if (input) {
     input.value = title;
     onTitleLabInput(title);
     input.scrollIntoView({ behavior: 'smooth', block: 'center' });
     input.focus();
+  } else {
+    renderStudio();
   }
 }
 
@@ -790,6 +799,21 @@ function renderStudioLabHtml() {
 
   return `
     <div style="display:flex;flex-direction:column;gap:22px">
+      <div class="guide-strip guide-strip-3">
+        <div class="guide-item">
+          <span class="idea-badge rising" style="flex-shrink:0">1. Draft</span>
+          <span>Type a title below or click a <strong>Concept Starter</strong> to auto-fill it.</span>
+        </div>
+        <div class="guide-item">
+          <span class="idea-badge proven" style="flex-shrink:0">2. Sharpen</span>
+          <span>Aim for <strong>70+</strong> score and keep your main hook before the 50-character mobile fold.</span>
+        </div>
+        <div class="guide-item">
+          <span class="idea-badge gem" style="flex-shrink:0">3. Produce</span>
+          <span>Turn your winning title into a <strong>Video Blueprint</strong> or save it straight to <strong>My Pipeline</strong>.</span>
+        </div>
+      </div>
+
       <div class="studio-sculptor-grid">
         <!-- Left: Tactile Title Sculptor -->
         <div class="card spot-card reveal-card" style="--i: 0;padding:22px">
@@ -819,27 +843,27 @@ function renderStudioLabHtml() {
 
           <!-- 4 Clean Checklist Bars -->
           <div class="tl-factors-grid" style="margin-bottom:16px">
-            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px;cursor:help" data-tip="title_length_score">
               <div id="tlLabelLen" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Length (${res.lenScore}/25)</div>
               <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterLen" style="height:100%;width:${Math.round((res.lenScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px;cursor:help" data-tip="title_niche_score">
               <div id="tlLabelTopic" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Niche Fit (${res.topicScore}/35)</div>
               <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterTopic" style="height:100%;width:${Math.round((res.topicScore / 35) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px;cursor:help" data-tip="title_hook_score">
               <div id="tlLabelHook" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Curiosity Hook (${res.hookScore}/25)</div>
               <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterHook" style="height:100%;width:${Math.round((res.hookScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px;cursor:help" data-tip="title_clarity_score">
               <div id="tlLabelStruct" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Clarity (${res.structScore}/15)</div>
               <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterStruct" style="height:100%;width:${Math.round((res.structScore / 15) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
           </div>
 
           <div style="margin-bottom:16px">
-            <div style="font-size:11.5px;color:var(--text-3);margin-bottom:8px">Add proven niche keywords:</div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <div style="font-size:11.5px;color:var(--text-3);margin-bottom:8px">Click to insert proven niche keywords:</div>
+            <div id="tlMissingTokensWrap" style="display:flex;gap:6px;flex-wrap:wrap">
               ${res.missingHotTokens.length ? res.missingHotTokens.map(tok => `
                 <button type="button" class="btn btn-gh btn-sm" style="padding:4px 9px;font-size:11.5px" onclick="appendTokenToTitle('${esc(tok.topic)}')">
                   + ${esc(tok.topic)}
@@ -870,12 +894,12 @@ function renderStudioLabHtml() {
               <i data-lucide="smartphone" style="width:15px;height:15px;color:var(--accent)"></i>
               <span style="font-size:14px;font-weight:700;color:var(--text-1)">YouTube Mobile Feed Preview</span>
             </div>
-            <span class="mono" style="font-size:11px;color:var(--text-3)">50-char fold</span>
+            <span class="mono" style="font-size:11px;color:var(--text-3);cursor:help" data-tip="mobile_fold_50">50-char fold</span>
           </div>
 
           <div style="background:#0c0c0f;border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:14px">
             <div style="aspect-ratio:16/9;background:radial-gradient(circle at 70% 30%, rgba(255,59,48,0.22), #121216 65%);position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;text-align:center">
-              <div class="yt-mobile-thumb-overlay-text" id="ytMobileThumbText" style="font-size:16px;font-weight:800;letter-spacing:0.04em;color:#fff">${esc((res.matchedTopics[0]?.topic || (res.wordCount > 0 ? titleLabDraft.trim().split(/\s+/)[0] : 'YOUR CONCEPT')).toUpperCase())}</div>
+              <div class="yt-mobile-thumb-overlay-text" id="ytMobileThumbText" style="font-size:16px;line-height:1.25;font-weight:800;letter-spacing:0.04em;color:#fff;max-width:92%;white-space:normal;overflow-wrap:break-word;text-overflow:clip;overflow:visible">${esc((res.matchedTopics[0]?.topic || (res.wordCount > 0 ? titleLabDraft.trim().split(/\s+/)[0] : 'YOUR CONCEPT')).toUpperCase())}</div>
               <span class="vid-dur-pill">12:45</span>
             </div>
             <div style="padding:14px;display:flex;gap:12px;align-items:flex-start">

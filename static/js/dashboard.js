@@ -302,18 +302,22 @@ async function renderDash() {
     <div class="studio-grid-main">
       <div class="dash-chart-card spot-card reveal-card" style="--i: 2">
         <div class="dash-chart-hdr">
-          <div class="dash-chart-title">
-            <i data-lucide="trending-up" style="width:16px;height:16px;color:var(--accent)"></i>
-            <span>Recent Upload Performance</span>
+          <div>
+            <div class="dash-chart-title" data-tip="recent_upload_chart" style="cursor:help">
+              <i data-lucide="trending-up" style="width:16px;height:16px;color:var(--accent)"></i>
+              <span>Recent Upload Performance</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--text-3);margin-top:2px">Click any point or bar to preview thumbnails and stats inline</div>
           </div>
           <div class="race-seg">
-            <button class="race-seg-btn ${currentChartMetric === 'views' ? 'on' : ''}" onclick="toggleDashChartMetric('views')">Views</button>
-            <button class="race-seg-btn ${currentChartMetric === 'cadence' ? 'on' : ''}" onclick="toggleDashChartMetric('cadence')">Uploads / Month</button>
+            <button type="button" class="race-seg-btn ${currentChartMetric === 'views' ? 'on' : ''}" onclick="toggleDashChartMetric('views')">Views</button>
+            <button type="button" class="race-seg-btn ${currentChartMetric === 'cadence' ? 'on' : ''}" onclick="toggleDashChartMetric('cadence')">Uploads / Month</button>
           </div>
         </div>
         <div class="chart-canvas-wrap">
           <canvas id="dashGrowthCanvas"></canvas>
         </div>
+        <div id="dashChartPreview" class="chart-spotlight" style="display:none"></div>
       </div>
 
       <div class="next-step-card spot-card reveal-card" style="--i: 3;padding:22px;display:flex;flex-direction:column;justify-content:space-between;gap:16px">
@@ -364,9 +368,12 @@ async function renderDash() {
 
   // 5. Scroll-Revealed Recent Uploads Grid
   const activityHtml = `
-    <div class="section-head">
+    <div class="section-head" id="dashRecentUploadsHead">
       <div>
-        <h2 class="section-title scroll-text">Your Recent <span class="serif-em">Uploads</span></h2>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <h2 class="section-title scroll-text">Your Recent <span class="serif-em">Uploads</span></h2>
+          <span id="dashRecentFilterBadge"></span>
+        </div>
         <p class="section-sub scroll-fill-text">Every latest release benchmarked against your own median performance.</p>
       </div>
       <button class="btn btn-gh btn-sm" onclick="openDeepDive('${esc(primary.id)}', 'videos')">
@@ -400,21 +407,156 @@ async function renderDash() {
   }
 }
 
+let _dashSelectedIdx = null;
+let _dashMonthFilterKey = null;
+let _dashChartState = { sampleVids: [], monthBuckets: [], typical: 0, primaryId: null };
+
 function toggleDashChartMetric(metric) {
   currentChartMetric = metric;
+  _dashSelectedIdx = null;
+  _dashMonthFilterKey = null;
   const primary = all.find(c => c.is_primary) || all[0];
   if (!primary) return;
   const primaryEnrich = _enrichCache[primary.id] || {};
-  
+
   document.querySelectorAll('.dash-chart-hdr .race-seg-btn').forEach((btn, idx) => {
-    if ((idx === 0 && metric === 'views') || (idx === 1 && metric === 'cadence')) {
-      btn.classList.add('on');
-    } else {
-      btn.classList.remove('on');
-    }
+    btn.classList.toggle('on', (idx === 0 && metric === 'views') || (idx === 1 && metric === 'cadence'));
   });
 
+  clearDashChartSelection();
   renderOverviewGrowthChart(primaryEnrich, primary, false);
+}
+
+function clearDashChartSelection() {
+  _dashSelectedIdx = null;
+  _dashMonthFilterKey = null;
+  const preview = document.getElementById('dashChartPreview');
+  if (preview) {
+    preview.style.display = 'none';
+    preview.innerHTML = '';
+  }
+  const badge = document.getElementById('dashRecentFilterBadge');
+  if (badge) badge.innerHTML = '';
+  const primary = all.find(c => c.is_primary) || all[0];
+  if (primary) {
+    loadDashboardRecentUploads(primary.id);
+    if (dashChartInstance) {
+      if (currentChartMetric === 'views') {
+        dashChartInstance.data.datasets[0].pointRadius = _dashChartState.sampleVids.map(() => 4);
+      } else {
+        dashChartInstance.data.datasets[0].backgroundColor = _dashChartState.monthBuckets.map(() => 'rgba(255, 59, 48, 0.72)');
+      }
+      dashChartInstance.update('none');
+    }
+  }
+}
+
+function selectDashChartPoint(idx) {
+  const { sampleVids, monthBuckets, typical } = _dashChartState;
+  const preview = document.getElementById('dashChartPreview');
+  if (!preview) return;
+
+  if (currentChartMetric === 'views') {
+    const v = sampleVids[idx];
+    if (!v) return;
+    if (_dashSelectedIdx === idx) {
+      clearDashChartSelection();
+      return;
+    }
+    _dashSelectedIdx = idx;
+    if (dashChartInstance) {
+      dashChartInstance.data.datasets[0].pointRadius = sampleVids.map((_, i) => i === idx ? 8 : 4);
+      dashChartInstance.update('none');
+    }
+    const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+    const vid = v.id || v.video_id || '';
+    const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
+    const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
+    const ratio = typical > 0 ? (vc / typical) : 1;
+    const ratioText = `${ratio.toFixed(1)}× your typical (${ratio >= 1 ? '+' : ''}${Math.round((ratio - 1) * 100)}%)`;
+    const firstTopic = (typeof topicTokens === 'function' ? topicTokens(v.title || '')[0] : '') || v.title || '';
+
+    preview.style.display = 'block';
+    preview.innerHTML = `
+      <div class="chart-spotlight-inner">
+        <a class="vid-thumb-box chart-spot-thumb" href="${esc(url)}" target="_blank" rel="noopener">
+          <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+          <div class="vid-thumb-fallback"><i data-lucide="film"></i></div>
+          ${v.duration ? `<span class="vid-dur-pill">${esc(v.duration)}</span>` : ''}
+        </a>
+        <div style="min-width:0;flex:1;display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px">
+            <div style="font-size:14.5px;font-weight:700;color:var(--text-1);line-height:1.35">${esc(v.title)}</div>
+            <button type="button" class="icon-btn" style="width:28px;height:28px;flex-shrink:0" aria-label="Close preview" onclick="clearDashChartSelection()">
+              <i data-lucide="x" style="width:13px;height:13px"></i>
+            </button>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--text-2)">
+            <span class="mono" style="color:var(--text-1);font-weight:700">${fmtN(vc)} views</span>
+            <span>· ${ago(v.published_at || v.date)}</span>
+            <span class="idea-badge ${ratio >= 1.25 ? 'gem' : ratio <= 0.7 ? 'rising' : 'proven'}" style="font-size:11px;padding:2px 8px">${ratioText}</span>
+            ${eng !== null ? `<span class="mono" style="color:var(--pos)">${eng}% eng</span>` : ''}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:2px">
+            <button type="button" class="btn btn-acc btn-sm" onclick="openBlueprintWithTopic('${esc(firstTopic)}', '${esc(v.title)}')">
+              <i data-lucide="file-text" style="width:12px;height:12px"></i> Build Follow-Up Blueprint
+            </button>
+            <button type="button" class="btn btn-gh btn-sm" onclick="openTitleLabWithTopic('${esc(firstTopic)}')">
+              Sculpt Title
+            </button>
+            <a class="btn btn-gh btn-sm" href="${esc(url)}" target="_blank" rel="noopener">
+              Watch on YouTube <i data-lucide="external-link" style="width:12px;height:12px"></i>
+            </a>
+          </div>
+        </div>
+      </div>`;
+  } else {
+    const b = monthBuckets[idx];
+    if (!b) return;
+    if (_dashMonthFilterKey === b.key) {
+      clearDashChartSelection();
+      return;
+    }
+    _dashMonthFilterKey = b.key;
+    _dashSelectedIdx = idx;
+    if (dashChartInstance) {
+      dashChartInstance.data.datasets[0].backgroundColor = monthBuckets.map((_, i) => i === idx ? '#ff3b30' : 'rgba(255, 59, 48, 0.25)');
+      dashChartInstance.update('none');
+    }
+
+    preview.style.display = 'block';
+    preview.innerHTML = `
+      <div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+          <div style="font-size:13px;font-weight:700;color:var(--text-1)">
+            ${esc(b.label)} · <span style="color:var(--accent)">${b.videos.length} upload${b.videos.length === 1 ? '' : 's'}</span>
+          </div>
+          <button type="button" class="btn btn-gh btn-sm" onclick="clearDashChartSelection()">Show All Months ×</button>
+        </div>
+        ${b.videos.length ? `
+          <div class="chart-month-strip">
+            ${b.videos.map(v => {
+              const vid = v.id || v.video_id || '';
+              const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+              const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
+              return `
+                <a class="idea-ex-link" href="${esc(url)}" target="_blank" rel="noopener">
+                  <div class="idea-ex-thumb"><img src="${esc(ytThumb(v))}" alt="" onerror="ytThumbError(this, '${esc(vid)}')"></div>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.title)}</div>
+                    <div class="mono" style="font-size:10.5px;color:var(--text-3)">${fmtN(vc)} views · ${ago(v.published_at || v.date)}</div>
+                  </div>
+                </a>`;
+            }).join('')}
+          </div>` : `<div style="font-size:12px;color:var(--text-3)">No uploads recorded in ${esc(b.label)}.</div>`}
+      </div>`;
+
+    const primary = all.find(c => c.is_primary) || all[0];
+    if (primary) {
+      renderRecentUploadsSubset(b.videos, primary.id, b.label);
+    }
+  }
+  if (window.lucide) window.lucide.createIcons();
 }
 
 function renderOverviewGrowthChart(enrichData, primary, animate = true) {
@@ -427,14 +569,18 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
   }
 
   const ctx = canvas.getContext('2d');
-  const vids = enrichData.vids || [];
-  
+  const fullList = (window._fullVidsCache && primary?.id && window._fullVidsCache[primary.id]?.length)
+    ? window._fullVidsCache[primary.id]
+    : (enrichData.vids || []);
+  const vids = fullList;
+  const typical = enrichData.medianViews || primary?.avg_views_raw || 0;
+
   let labels = [];
   let dataPoints = [];
   let sampleVids = [];
+  let monthBuckets = [];
 
   if (currentChartMetric === 'views') {
-    // Recent 15 videos performance velocity
     sampleVids = [...vids].slice(0, 15).reverse();
     if (sampleVids.length > 0) {
       labels = sampleVids.map((v, i) => {
@@ -449,88 +595,88 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
       });
       dataPoints = sampleVids.map(v => parseInt(v.view_count ?? v.views_raw ?? 0) || 0);
     } else {
-      labels = ['Day 1', 'Day 5', 'Day 10', 'Day 15', 'Day 20', 'Day 25', 'Day 30'];
-      dataPoints = [1200, 1800, 2400, 3100, 4800, 5200, 6400];
+      labels = ['No uploads yet'];
+      dataPoints = [0];
     }
   } else {
-    // 6-month monthly upload cadence
     const now = new Date();
     for (let i = 5; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+      const matching = vids.filter(v => (v.published_at || v.date || '').startsWith(key));
       labels.push(d.toLocaleString('en-US', { month: 'short' }));
-      const count = vids.filter(v => (v.published_at || v.date || '').startsWith(key)).length;
-      dataPoints.push(count);
+      dataPoints.push(matching.length);
+      monthBuckets.push({ key, label, videos: matching });
     }
   }
+
+  _dashChartState = { sampleVids, monthBuckets, typical, primaryId: primary?.id };
 
   const gradient = ctx.createLinearGradient(0, 0, 0, 220);
   gradient.addColorStop(0, 'rgba(255, 59, 48, 0.24)');
   gradient.addColorStop(1, 'rgba(255, 59, 48, 0.00)');
 
   dashChartInstance = new Chart(ctx, {
-    type: 'line',
+    type: currentChartMetric === 'views' ? 'line' : 'bar',
     data: {
       labels,
       datasets: [{
         label: currentChartMetric === 'views' ? 'Views' : 'Uploads',
         data: dataPoints,
         borderColor: '#ff3b30',
-        borderWidth: 2.25,
-        backgroundColor: gradient,
-        fill: true,
+        borderWidth: currentChartMetric === 'views' ? 2.25 : 0,
+        borderRadius: currentChartMetric === 'cadence' ? 6 : 0,
+        backgroundColor: currentChartMetric === 'views' ? gradient : monthBuckets.map(() => 'rgba(255, 59, 48, 0.72)'),
+        hoverBackgroundColor: currentChartMetric === 'cadence' ? '#ff3b30' : undefined,
+        fill: currentChartMetric === 'views',
         tension: 0.36,
         pointBackgroundColor: '#ff3b30',
         pointBorderColor: '#111114',
         pointBorderWidth: 2,
-        pointRadius: 4,
-        pointHoverRadius: 6
+        pointRadius: currentChartMetric === 'views' ? sampleVids.map((_, i) => i === _dashSelectedIdx ? 8 : 4) : 0,
+        pointHoverRadius: 7
       }]
     },
     options: {
       responsive: true,
       maintainAspectRatio: false,
       animation: animate ? {
-        duration: 600,
+        duration: 500,
         easing: 'easeOutQuart'
       } : false,
       onClick: (event, elements) => {
-        if (elements && elements.length > 0 && currentChartMetric === 'views') {
-          const idx = elements[0].index;
-          const v = sampleVids[idx];
-          if (v) {
-            const vidUrl = v.url || (v.id || v.video_id ? `https://www.youtube.com/watch?v=${v.id || v.video_id}` : null);
-            if (vidUrl) {
-              window.open(vidUrl, '_blank', 'noopener');
-            }
-          }
+        if (elements && elements.length > 0) {
+          selectDashChartPoint(elements[0].index);
         }
       },
       onHover: (event, elements) => {
         const target = event.native ? event.native.target : canvas;
         if (target) {
-          target.style.cursor = (elements && elements.length > 0 && currentChartMetric === 'views') ? 'pointer' : 'default';
+          target.style.cursor = (elements && elements.length > 0) ? 'pointer' : 'default';
         }
       },
       plugins: {
         legend: { display: false },
         tooltip: {
-          backgroundColor: '#171a1f',
-          borderColor: '#262a31',
+          backgroundColor: '#111116',
+          borderColor: 'rgba(255,255,255,0.14)',
           borderWidth: 1,
-          titleColor: '#e8eaed',
-          bodyColor: '#9aa0a8',
-          titleFont: { family: 'Inter', size: 12.5, weight: '600' },
-          bodyFont: { family: 'Inter', size: 11.5 },
+          titleColor: '#f4f4f6',
+          bodyColor: '#a1a1aa',
+          titleFont: { family: 'Plus Jakarta Sans', size: 12.5, weight: '600' },
+          bodyFont: { family: 'Plus Jakarta Sans', size: 11.5 },
           padding: 10,
           displayColors: false,
           callbacks: {
             title: (items) => {
-              if (currentChartMetric === 'views' && items.length > 0) {
-                const v = sampleVids[items[0].dataIndex];
-                return v ? (v.title || `Upload #${items[0].dataIndex + 1}`) : items[0].label;
+              if (!items.length) return '';
+              const idx = items[0].dataIndex;
+              if (currentChartMetric === 'views') {
+                const v = sampleVids[idx];
+                return v ? (v.title || `Upload #${idx + 1}`) : items[0].label;
               }
-              return items[0]?.label || '';
+              return monthBuckets[idx]?.label || items[0].label;
             },
             label: (context) => {
               const label = context.dataset.label || 'Value';
@@ -541,11 +687,10 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
                 const v = sampleVids[context.dataIndex];
                 if (!v) return '';
                 const pubDate = v.published_at || v.date;
-                const days = pubDate ? Math.floor((Date.now() - new Date(pubDate).getTime()) / 864e5) : null;
-                const timeStr = days !== null ? (days === 0 ? 'Uploaded today' : `${days}d ago`) : '';
-                return `${timeStr ? `${timeStr} · ` : ''}Click to open on YouTube ↗`;
+                const timeStr = pubDate ? ago(pubDate) : '';
+                return `${timeStr ? `${timeStr} · ` : ''}Click point to preview thumbnail & stats`;
               }
-              return '';
+              return 'Click bar to show only that month\'s videos';
             }
           }
         }
@@ -553,13 +698,14 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
       scales: {
         x: {
           grid: { color: 'rgba(255, 255, 255, 0.05)', drawBorder: false },
-          ticks: { color: '#6b727c', font: { family: 'Inter', size: 11 }, maxRotation: 0 }
+          ticks: { color: '#71717a', font: { family: 'Plus Jakarta Sans', size: 11 }, maxRotation: 0 }
         },
         y: {
+          beginAtZero: true,
           grid: { color: 'rgba(255, 255, 255, 0.05)', drawBorder: false },
           ticks: {
-            color: '#6b727c',
-            font: { family: 'Inter', size: 11 },
+            color: '#71717a',
+            font: { family: 'JetBrains Mono', size: 11 },
             callback: (val) => fmtN(val)
           }
         }
@@ -1292,55 +1438,82 @@ function scrollRecentRail(offset) {
   if (rail) rail.scrollBy({ left: offset, behavior: 'smooth' });
 }
 
+function renderRecentUploadsSubset(vids, primaryId, filterLabel = '') {
+  const el = document.getElementById('dashRecentUploads');
+  const badge = document.getElementById('dashRecentFilterBadge');
+  if (!el) return;
+
+  if (badge) {
+    badge.innerHTML = filterLabel
+      ? `<button type="button" class="idea-badge gem" style="cursor:pointer" onclick="clearDashChartSelection()">Filtered: ${esc(filterLabel)} (${vids.length}) ×</button>`
+      : '';
+  }
+
+  if (!vids || !vids.length) {
+    el.innerHTML = `<div style="color:var(--text-3);font-size:13px;padding:24px;text-align:center;grid-column:1/-1">No uploads found${filterLabel ? ` in ${esc(filterLabel)}` : ''}.</div>`;
+    return;
+  }
+
+  const en = _enrichCache[primaryId] || {};
+  const typical = en.medianViews || (vids.reduce((a, v) => a + (parseInt(v.view_count ?? v.views_raw ?? 0) || 0), 0) / Math.max(1, vids.length));
+
+  el.innerHTML = vids.slice(0, filterLabel ? 12 : 6).map((v, idx) => {
+    const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+    const ratio = typical > 0 ? (vc / typical) : 1;
+    let pillClass = 'steady';
+    let pillLabel = 'Steady';
+    if (ratio >= 1.25) {
+      pillClass = 'above';
+      pillLabel = `Above usual (${ratio.toFixed(1)}×)`;
+    } else if (ratio <= 0.7) {
+      pillClass = 'below';
+      pillLabel = 'Below usual';
+    }
+    const vid = v.id || v.video_id || '';
+    const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
+
+    return `
+      <article class="vid-card spot-card reveal-card is-visible" style="--i: ${idx % 6}">
+        <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
+          <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+          <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
+          <span class="vid-perf-pill ${pillClass}">${pillLabel}</span>
+          ${v.duration ? `<span class="vid-dur-pill">${esc(v.duration)}</span>` : ''}
+        </a>
+        <div class="vid-card-body">
+          <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(v.title)}">${esc(v.title)}</a>
+          <div class="vid-card-meta">
+            <span class="mono" style="color:var(--text-1);font-weight:600">${fmtN(vc)} views</span>
+            <span>${ago(v.published_at || v.date)}</span>
+          </div>
+        </div>
+      </article>`;
+  }).join('');
+
+  if (window.lucide) window.lucide.createIcons();
+  if (window.Reveal) window.Reveal.init();
+}
+
 async function loadDashboardRecentUploads(primaryId) {
   const el = document.getElementById('dashRecentUploads');
   if (!el) return;
   try {
-    const r = await apiFetch(`/api/channels/${primaryId}/videos?max=10`);
-    const vids = await r.json();
-    if (!vids || !vids.length) {
-      el.innerHTML = '<div style="color:var(--t3);font-size:12px;padding:24px 0;text-align:center">No uploads recorded.</div>';
-      return;
+    let vids = (window._fullVidsCache && window._fullVidsCache[primaryId]?.length)
+      ? window._fullVidsCache[primaryId]
+      : (_enrichCache[primaryId]?.vids?.length ? _enrichCache[primaryId].vids : null);
+
+    if (!vids) {
+      const r = await apiFetch(`/api/channels/${primaryId}/videos?max=20`);
+      vids = await r.json();
     }
-
-    const en = _enrichCache[primaryId] || {};
-    const typical = en.medianViews || (vids.reduce((a, v) => a + (parseInt(v.view_count ?? v.views_raw ?? 0) || 0), 0) / Math.max(1, vids.length));
-
-    el.innerHTML = vids.slice(0, 6).map((v, idx) => {
-      const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
-      const ratio = typical > 0 ? (vc / typical) : 1;
-      let pillClass = 'steady';
-      let pillLabel = 'Steady';
-      if (ratio >= 1.25) {
-        pillClass = 'above';
-        pillLabel = `Above usual (${ratio.toFixed(1)}×)`;
-      } else if (ratio <= 0.7) {
-        pillClass = 'below';
-        pillLabel = 'Below usual';
+    if (_dashMonthFilterKey && _dashChartState.monthBuckets?.length) {
+      const mb = _dashChartState.monthBuckets.find(b => b.key === _dashMonthFilterKey);
+      if (mb) {
+        renderRecentUploadsSubset(mb.videos, primaryId, mb.label);
+        return;
       }
-      const vid = v.id || v.video_id || '';
-      const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
-
-      return `
-        <article class="vid-card spot-card reveal-card" style="--i: ${idx}">
-          <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
-            <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
-            <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
-            <span class="vid-perf-pill ${pillClass}">${pillLabel}</span>
-            ${v.duration ? `<span class="vid-dur-pill">${esc(v.duration)}</span>` : ''}
-          </a>
-          <div class="vid-card-body">
-            <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(v.title)}">${esc(v.title)}</a>
-            <div class="vid-card-meta">
-              <span class="mono" style="color:var(--text-1);font-weight:600">${fmtN(vc)} views</span>
-              <span>${ago(v.published_at || v.date)}</span>
-            </div>
-          </div>
-        </article>`;
-    }).join('');
-
-    if (window.lucide) window.lucide.createIcons();
-    if (window.Reveal) window.Reveal.init();
+    }
+    renderRecentUploadsSubset(Array.isArray(vids) ? vids : [], primaryId, '');
   } catch {
     el.innerHTML = '<div style="color:var(--text-3);font-size:12px;padding:24px 0;text-align:center">Could not load recent uploads.</div>';
   }

@@ -3,6 +3,13 @@
    ══════════════════════════════════════════════════════════════════════════════ */
 
 let chFilterQuery = '';
+let compViewMode = localStorage.getItem('yt_comp_view') || 'table';
+
+function setCompViewMode(mode) {
+  compViewMode = mode === 'cards' ? 'cards' : 'table';
+  try { localStorage.setItem('yt_comp_view', compViewMode); } catch { }
+  renderChannels();
+}
 
 function _getFilteredSortedChannels() {
   const primary = all.find(c => c.is_primary);
@@ -25,13 +32,32 @@ function _getFilteredSortedChannels() {
 }
 
 async function renderChannels() {
+  const heroMount = document.getElementById('channelsHeroMount');
   const el = document.getElementById('chTbl');
-  const cnt = document.getElementById('chCntLbl');
   const summaryStrip = document.getElementById('channelsSummaryStrip');
   if (!el) return;
 
   await fetchAll();
-  if (cnt) cnt.textContent = all.length || '0';
+
+  if (heroMount) {
+    heroMount.innerHTML = `
+      <section class="cinema-hero cinema-hero-compact" style="margin-bottom:18px">
+        <img class="cinema-hero-bg" src="static/img/hero-cinema-backdrop.jpg" alt="" />
+        <div class="cinema-hero-content">
+          <div class="cinema-kicker"><span class="live-dot"></span> ${all.length} Creator${all.length === 1 ? '' : 's'} Tracked</div>
+          <h1 class="cinema-title">Competitor <span class="serif-em">Radar</span></h1>
+          <p class="cinema-sub scroll-fill-text">Benchmark subscriber scale, typical views, and recent drops — click any creator to load their full video catalog.</p>
+        </div>
+        <div class="cinema-hero-actions">
+          <button type="button" class="btn btn-gh btn-sm" onclick="exportCSV()">
+            <i data-lucide="download" style="width:13px;height:13px"></i> Export CSV
+          </button>
+          <button type="button" class="btn btn-acc btn-sm" onclick="refreshAll()">
+            <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Refresh All
+          </button>
+        </div>
+      </section>`;
+  }
 
   if (summaryStrip) {
     summaryStrip.innerHTML = renderFieldPulseRow();
@@ -39,14 +65,15 @@ async function renderChannels() {
 
   const primary = all.find(c => c.is_primary);
   const filtered = _getFilteredSortedChannels();
+  const maxSubs = Math.max(...all.map(c => c.subscribers_raw || 0), 1);
 
   el.innerHTML = `
     <!-- Unified Instant YouTube Channel Search & Add Bar -->
     <div class="comp-search-shell reveal-card" style="--i: 0">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:10px;flex-wrap:wrap">
         <div>
-          <div style="font-size:13.5px;font-weight:600;color:var(--text-1)">Track a new YouTube creator</div>
-          <div style="font-size:12px;color:var(--text-3)">Search by name, @handle, or paste a channel URL</div>
+          <div style="font-size:14px;font-weight:700;color:var(--text-1)">Track a new YouTube creator</div>
+          <div style="font-size:12px;color:var(--text-3)">Search by name, @handle, or paste any channel URL — or tap a niche chip below</div>
         </div>
       </div>
       <div class="comp-search-row">
@@ -74,33 +101,27 @@ async function renderChannels() {
         <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:8px">No Competitors Tracked Yet</h3>
         <p style="color:var(--text-3);font-size:13px;line-height:1.5">Use the search bar above to add your own channel and creators in your niche.</p>
       </div>` : `
-      <!-- Filter Input (Never loses focus on type) -->
+      <!-- Filter Input & View Toggle (Never loses focus on type) -->
       <div class="bench-toolbar reveal-card" style="--i: 1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
-        <div class="bench-search-box" style="flex:1;max-width:340px;position:relative">
+        <div class="bench-search-box" style="flex:1;max-width:340px;min-width:200px;position:relative">
           <i data-lucide="filter" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:11px;top:50%;transform:translateY(-50%)"></i>
           <input id="compTableFilter" type="text" style="width:100%;padding:8px 12px 8px 34px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" placeholder="Filter tracked channels…" value="${esc(chFilterQuery)}" oninput="filterCompetitorGrid(this.value)">
         </div>
-        <div style="font-size:12px;color:var(--text-3)">Click any row to inspect videos & publishing patterns</div>
+        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+          <span style="font-size:12px;color:var(--text-3)">Click any creator to inspect full catalog</span>
+          <div class="vid-seg">
+            <button type="button" class="vid-seg-btn ${compViewMode === 'table' ? 'on' : ''}" onclick="setCompViewMode('table')">
+              <i data-lucide="table" style="width:12px;height:12px"></i> Table
+            </button>
+            <button type="button" class="vid-seg-btn ${compViewMode === 'cards' ? 'on' : ''}" onclick="setCompViewMode('cards')">
+              <i data-lucide="layout-grid" style="width:12px;height:12px"></i> Cards
+            </button>
+          </div>
+        </div>
       </div>
 
-      <!-- Zero-Dash Benchmark Table -->
-      <div class="card reveal-card scroll-x" style="--i: 2;padding:0;overflow-x:auto">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th style="width:44px;text-align:center">#</th>
-              <th style="min-width:210px">Creator</th>
-              <th class="sortable num" onclick="setChSort('subscribers_raw')" style="min-width:105px">Subscribers ▾</th>
-              <th class="sortable num" onclick="setChSort('median_views')" style="min-width:115px">Typical Views ▾</th>
-              <th style="text-align:center;min-width:140px">Recent Trend</th>
-              <th style="min-width:190px">Latest Upload</th>
-              <th style="text-align:center;width:130px">Compare</th>
-            </tr>
-          </thead>
-          <tbody id="benchTableBody">
-            ${filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('')}
-          </tbody>
-        </table>
+      <div id="compListMount">
+        ${_renderCompetitorCollectionHtml(filtered, primary, maxSubs)}
       </div>
       <div id="compDropsMount">${renderCompetitorActivityFeed()}</div>`}`;
 
@@ -124,8 +145,10 @@ async function renderChannels() {
   const missing = all.filter(ch => !_enrichCache[ch.id]);
   if (missing.length) {
     Promise.all(missing.map(ch => enrich(ch.id).catch(() => null))).then(() => {
-      const tbody = document.getElementById('benchTableBody');
-      if (tbody) tbody.innerHTML = _getFilteredSortedChannels().map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('');
+      const mount = document.getElementById('compListMount');
+      const curFiltered = _getFilteredSortedChannels();
+      const curMax = Math.max(...all.map(c => c.subscribers_raw || 0), 1);
+      if (mount) mount.innerHTML = _renderCompetitorCollectionHtml(curFiltered, primary, curMax);
       const strip = document.getElementById('channelsSummaryStrip');
       if (strip) strip.innerHTML = renderFieldPulseRow();
       const dropsMount = document.getElementById('compDropsMount');
@@ -136,19 +159,119 @@ async function renderChannels() {
   }
 }
 
+function _renderCompetitorCollectionHtml(filtered, primary, maxSubs) {
+  if (!filtered.length) {
+    return `<div class="card" style="padding:28px;text-align:center;color:var(--text-3)">No tracked channels match "${esc(chFilterQuery)}"</div>`;
+  }
+  if (compViewMode === 'cards') {
+    return `
+      <div class="comp-cards-grid">
+        ${filtered.map((ch, i) => _renderCompetitorCreatorCard(ch, i, maxSubs)).join('')}
+      </div>`;
+  }
+  return `
+    <div class="card reveal-card scroll-x is-visible" style="--i: 2;padding:0;overflow-x:auto">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th style="width:44px;text-align:center">#</th>
+            <th style="min-width:210px">Creator</th>
+            <th class="sortable num" data-tip="subscribers" onclick="setChSort('subscribers_raw')" style="min-width:125px">Subscribers ▾</th>
+            <th class="sortable num" data-tip="avg_views" onclick="setChSort('median_views')" style="min-width:115px">Typical Views ▾</th>
+            <th style="text-align:center;min-width:140px" data-tip="upload_pulse">Recent Trend</th>
+            <th style="min-width:230px">Latest Upload</th>
+            <th style="text-align:center;width:130px">Compare</th>
+          </tr>
+        </thead>
+        <tbody id="benchTableBody">
+          ${filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary, maxSubs)).join('')}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function _renderCompetitorCreatorCard(ch, i, maxSubs) {
+  const isMine = ch.is_primary;
+  const en = _enrichCache[ch.id];
+  const typicalViews = en?.medianViews || ch.avg_views_raw || 0;
+  const vids30d = typeof en?.vids30d === 'number' ? en.vids30d : null;
+  const sp30 = en?.sp30 || [];
+  const latest = en?.latestVideo || ch.video || null;
+  const latestVid = latest?.id || latest?.video_id || '';
+  const latestViews = latest ? fmtN(latest.view_count ?? latest.views_raw ?? 0) : '';
+  const inCompare = compareSet.includes(ch.id);
+  const subPct = Math.max(4, Math.round(((ch.subscribers_raw || 0) / Math.max(1, maxSubs)) * 100));
+
+  return `
+    <article class="card spot-card comp-creator-card reveal-card is-visible" onclick="openDeepDive('${esc(ch.id)}')" style="cursor:pointer;--i: ${i % 6}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0">
+          ${ch.logo_url
+            ? `<img src="${esc(proxyImg(ch.logo_url))}" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:1.5px solid ${isMine ? 'var(--accent)' : 'var(--border-strong)'};flex-shrink:0" onerror="this.outerHTML='<div style=\\'width:40px;height:40px;border-radius:50%;background:var(--surface-3);border:1.5px solid var(--border-strong);display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0\\'>${esc((ch.name || '?')[0])}</div>'" alt="">`
+            : `<div style="width:40px;height:40px;border-radius:50%;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0">${(ch.name || '?')[0]}</div>`}
+          <div style="min-width:0">
+            <div style="font-size:14.5px;font-weight:700;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px">
+              <span>${esc(ch.name)}</span>
+              ${isMine ? '<span class="idea-badge proven" style="font-size:9.5px;padding:1px 6px">YOURS</span>' : ''}
+            </div>
+            <div style="font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ch.handle || '')} ${ch.country ? `· ${esc(ch.country)}` : ''}</div>
+          </div>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--text-3)">#${i + 1}</span>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px">
+        <div>
+          <div style="font-size:10.5px;color:var(--text-3)">Subscribers</div>
+          <div class="mono" style="font-size:14px;font-weight:700;color:var(--text-1)">${esc(ch.subscribers)}</div>
+          <div class="sub-share-bar"><div style="width:${subPct}%;background:${isMine ? 'var(--accent)' : 'var(--text-2)'}"></div></div>
+        </div>
+        <div>
+          <div style="font-size:10.5px;color:var(--text-3)">Typical Views</div>
+          <div class="mono" style="font-size:14px;font-weight:700;color:var(--text-1)">${fmtN(typicalViews)}</div>
+          <div style="font-size:10.5px;color:var(--text-3)">${vids30d !== null ? `${vids30d} uploads / 30d` : 'Syncing…'}</div>
+        </div>
+      </div>
+
+      ${latest ? `
+        <div class="comp-mini-drop">
+          <div class="vid-thumb-box" style="width:72px;height:40px;border-radius:6px;flex-shrink:0">
+            <img src="${esc(ytThumb(latest))}" data-vid="${esc(latestVid)}" alt="" onerror="ytThumbError(this, '${esc(latestVid)}')">
+            <div class="vid-thumb-fallback"></div>
+          </div>
+          <div style="min-width:0;flex:1">
+            <div style="font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(latest.title)}</div>
+            <div class="mono" style="font-size:10.5px;color:var(--text-3)">${latestViews} views · ${ago(latest.published_at || latest.date)}</div>
+          </div>
+        </div>` : ''}
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--border)" onclick="event.stopPropagation()">
+        <div style="display:flex;align-items:center;gap:6px">
+          ${sp30.length >= 2 ? sparkSVG(sp30, 68, 18, isMine ? 'var(--accent)' : '#a1a1aa') : ''}
+        </div>
+        <div style="display:flex;gap:6px">
+          ${!isMine ? `
+            <button type="button" class="btn ${inCompare ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="toggleCompare('${esc(ch.id)}');renderChannels()">
+              ${inCompare ? 'Comparing' : '+ Compare'}
+            </button>` : ''}
+          <button type="button" class="btn btn-gh btn-sm" onclick="openDeepDive('${esc(ch.id)}')">Inspect →</button>
+        </div>
+      </div>
+    </article>`;
+}
+
 function filterCompetitorGrid(val) {
   chFilterQuery = (val || '').trim();
-  const tbody = document.getElementById('benchTableBody');
-  if (!tbody) return;
+  const mount = document.getElementById('compListMount');
+  if (!mount) return;
   const primary = all.find(c => c.is_primary);
   const filtered = _getFilteredSortedChannels();
-  tbody.innerHTML = filtered.length
-    ? filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('')
-    : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-3)">No tracked channels match "${esc(chFilterQuery)}"</td></tr>`;
+  const maxSubs = Math.max(...all.map(c => c.subscribers_raw || 0), 1);
+  mount.innerHTML = _renderCompetitorCollectionHtml(filtered, primary, maxSubs);
   if (window.lucide) window.lucide.createIcons();
 }
 
-function renderBenchmarkRow(ch, i, primary) {
+function renderBenchmarkRow(ch, i, primary, maxSubs = 0) {
   const isMine = ch.is_primary;
   const en = _enrichCache[ch.id];
   const typicalViews = en?.medianViews || ch.avg_views_raw || 0;
@@ -159,19 +282,21 @@ function renderBenchmarkRow(ch, i, primary) {
     : `<span style="color:var(--text-3);font-size:11px">Loading…</span>`;
 
   const latest = en?.latestVideo || ch.video || null;
+  const latestVid = latest?.id || latest?.video_id || '';
   const latestTitle = latest?.title || 'No uploads indexed';
   const latestViews = latest ? fmtN(latest.view_count ?? latest.views_raw ?? 0) : '';
   const latestWhen = latest ? ago(latest.published_at || latest.date) : '';
   const inCompare = compareSet.includes(ch.id);
+  const subPct = maxSubs > 0 ? Math.max(4, Math.round(((ch.subscribers_raw || 0) / maxSubs) * 100)) : 0;
 
   return `
-    <tr class="bench-row" style="cursor:pointer" onclick="openDeepDive('${esc(ch.id)}')">
+    <tr class="bench-row ${inCompare ? 'is-comparing' : ''}" style="cursor:pointer" onclick="openDeepDive('${esc(ch.id)}')">
       <td class="mono" style="font-size:12px;color:var(--text-3);text-align:center">#${i + 1}</td>
       <td>
         <div style="display:flex;align-items:center;gap:10px;min-width:0">
           ${ch.logo_url
-            ? `<img src="${esc(proxyImg(ch.logo_url))}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border);flex-shrink:0" alt="">`
-            : `<div style="width:32px;height:32px;border-radius:50%;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0">${(ch.name || '?')[0]}</div>`}
+            ? `<img src="${esc(proxyImg(ch.logo_url))}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;border:1.5px solid ${isMine ? 'var(--accent)' : 'var(--border)'};flex-shrink:0" onerror="this.outerHTML='<div style=\\'width:34px;height:34px;border-radius:50%;background:var(--surface-3);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0\\'>${esc((ch.name || '?')[0])}</div>'" alt="">`
+            : `<div style="width:34px;height:34px;border-radius:50%;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0">${(ch.name || '?')[0]}</div>`}
           <div style="min-width:0">
             <div style="font-weight:600;font-size:13px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px">
               <span>${esc(ch.name)}</span>
@@ -183,7 +308,10 @@ function renderBenchmarkRow(ch, i, primary) {
           </div>
         </div>
       </td>
-      <td class="num" style="font-weight:600;color:var(--text-1)">${esc(ch.subscribers)}</td>
+      <td class="num" style="font-weight:600;color:var(--text-1)">
+        <div>${esc(ch.subscribers)}</div>
+        ${maxSubs > 0 ? `<div class="sub-share-bar"><div style="width:${subPct}%;background:${isMine ? 'var(--accent)' : 'rgba(255,255,255,0.28)'}"></div></div>` : ''}
+      </td>
       <td class="num" style="color:var(--text-2)">${fmtN(typicalViews)}</td>
       <td style="text-align:center">
         <div style="display:inline-flex;align-items:center;gap:8px">
@@ -191,9 +319,18 @@ function renderBenchmarkRow(ch, i, primary) {
           ${vids30d !== null ? `<span class="mono" style="font-size:11px;color:var(--text-3)">${vids30d}/30d</span>` : ''}
         </div>
       </td>
-      <td style="max-width:220px">
-        <div style="font-size:12px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(latestTitle)}">${esc(latestTitle)}</div>
-        ${latest ? `<div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">${latestViews} views · ${latestWhen}</div>` : ''}
+      <td style="max-width:240px">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0">
+          ${latest ? `
+            <div class="vid-thumb-box" style="width:48px;height:27px;border-radius:5px;flex-shrink:0">
+              <img src="${esc(ytThumb(latest))}" data-vid="${esc(latestVid)}" alt="" onerror="ytThumbError(this, '${esc(latestVid)}')">
+              <div class="vid-thumb-fallback"></div>
+            </div>` : ''}
+          <div style="min-width:0;flex:1">
+            <div style="font-size:12px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(latestTitle)}">${esc(latestTitle)}</div>
+            ${latest ? `<div class="mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px">${latestViews} views · ${latestWhen}</div>` : ''}
+          </div>
+        </div>
       </td>
       <td style="text-align:center" onclick="event.stopPropagation()">
         <div style="display:inline-flex;align-items:center;gap:6px">
@@ -377,15 +514,15 @@ function renderFieldPulseRow() {
 
   return `
     <div class="cohort-pill-strip">
-      <div class="cohort-stat-pill reveal-card" style="--i: 0">
+      <div class="cohort-stat-pill reveal-card is-visible" style="--i: 0">
         <span>Tracked Cohort</span>
         <strong>${all.length} creator${all.length === 1 ? '' : 's'} benchmarked</strong>
       </div>
-      <div class="cohort-stat-pill reveal-card" style="--i: 1">
+      <div class="cohort-stat-pill is-clickable reveal-card is-visible" style="--i: 1" ${mostActive ? `onclick="openDeepDive('${esc(mostActive.id)}', 'overview')"` : ''}>
         <span>Most Active (30d)</span>
         <strong>${esc(mostActive?.name || '—')} ${maxVids30 > 0 ? `(${maxVids30} uploads)` : ''}</strong>
       </div>
-      <div class="cohort-stat-pill reveal-card" style="--i: 2">
+      <div class="cohort-stat-pill is-clickable reveal-card is-visible" style="--i: 2" ${hottestCh ? `onclick="openDeepDive('${esc(hottestCh.id)}', 'videos')"` : ''}>
         <span>Fastest Recent Video</span>
         <strong>${hottestVid ? `${esc(hottestCh.name)} · ${fmtN(maxVpd)}/day` : 'Refreshing telemetry…'}</strong>
       </div>

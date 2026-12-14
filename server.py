@@ -790,16 +790,22 @@ def img_proxy():
                         headers={"Cache-Control": "public, max-age=3600"})
 
     try:
-        req = urllib.request.Request(url, headers={
-            "User-Agent": "Mozilla/5.0",
-            # No Referer — that's the whole point
-        })
-        with urllib.request.urlopen(req, timeout=8) as resp:
-            data = resp.read()
-            mime = resp.headers.get("Content-Type", "image/jpeg").split(";")[0]
-        _img_cache[cache_key] = {"data": data, "ts": now, "mime": mime}
-        return Response(data, mimetype=mime,
-                        headers={"Cache-Control": "public, max-age=3600"})
+        candidates = [url]
+        if "ytimg.com" in url and "/maxresdefault.jpg" in url:
+            candidates.append(url.replace("/maxresdefault.jpg", "/hqdefault.jpg"))
+        for candidate in candidates:
+            try:
+                req = urllib.request.Request(candidate, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    data = resp.read()
+                    mime = resp.headers.get("Content-Type", "image/jpeg").split(";")[0]
+                _img_cache[cache_key] = {"data": data, "ts": now, "mime": mime}
+                return Response(data, mimetype=mime,
+                                headers={"Cache-Control": "public, max-age=3600"})
+            except urllib.error.HTTPError as herr:
+                if herr.code == 404 and candidate != candidates[-1]:
+                    continue
+                raise
     except Exception:
         return Response(status=502)
 

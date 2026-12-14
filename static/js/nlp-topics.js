@@ -518,8 +518,8 @@ function _renderRadarIdeasCards(primary) {
         return `
           <article class="card spot-card idea-card reveal-card" style="--i: ${i % 6}">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-              <span class="idea-badge ${badgeClass}">${badgeLabel}</span>
-              <span class="mono" style="font-size:11.5px;color:var(--text-3)">${t.shrunkenRpi.toFixed(1)}× typical</span>
+              <span class="idea-badge ${badgeClass}" data-tip="${badgeClass === 'gem' ? 'untapped_gem' : badgeClass === 'proven' ? 'proven_hit' : 'rising_now'}" style="cursor:help">${badgeLabel}</span>
+              <span class="mono" style="font-size:11.5px;color:var(--text-3);cursor:help" data-tip="typical_multiplier">${t.shrunkenRpi.toFixed(1)}× typical</span>
             </div>
 
             <div>
@@ -625,12 +625,27 @@ async function renderTopicRadarPage() {
       </div>
     </section>
 
+    <div class="guide-strip guide-strip-3" style="margin-bottom:18px">
+      <div class="guide-item" data-tip="untapped_gem">
+        <span class="idea-badge gem" style="flex-shrink:0">Untapped Gem</span>
+        <span>High competitor demand with low competition and <strong>0 videos</strong> on your channel yet.</span>
+      </div>
+      <div class="guide-item" data-tip="proven_hit">
+        <span class="idea-badge proven" style="flex-shrink:0">Proven Hit</span>
+        <span>Reliable topics audiences consistently click across multiple creators.</span>
+      </div>
+      <div class="guide-item" data-tip="rising_now">
+        <span class="idea-badge rising" style="flex-shrink:0">Rising Now</span>
+        <span>Early-traction keywords — click <strong>Craft Title</strong> or <strong>Blueprint</strong> to launch a draft.</span>
+      </div>
+    </div>
+
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;flex-wrap:wrap">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
         <button type="button" class="btn ${radarFilterQuadrant === 'all' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('all')">All Ideas (${allTopicsList.length})</button>
-        <button type="button" class="btn ${radarFilterQuadrant === 'blue_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('blue_ocean')">Untapped Gems (${blueCount})</button>
-        <button type="button" class="btn ${radarFilterQuadrant === 'red_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('red_ocean')">Proven Hits (${provenCount})</button>
-        <button type="button" class="btn ${radarFilterQuadrant === 'emerging' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('emerging')">Rising Now (${risingCount})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'blue_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" data-tip="untapped_gem" onclick="setRadarQuadrantFilter('blue_ocean')">Untapped Gems (${blueCount})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'red_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" data-tip="proven_hit" onclick="setRadarQuadrantFilter('red_ocean')">Proven Hits (${provenCount})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'emerging' ? 'btn-acc' : 'btn-gh'} btn-sm" data-tip="rising_now" onclick="setRadarQuadrantFilter('emerging')">Rising Now (${risingCount})</button>
       </div>
       <div style="position:relative;flex:1;max-width:300px;min-width:200px">
         <i data-lucide="search" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:11px;top:50%;transform:translateY(-50%)"></i>

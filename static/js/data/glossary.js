@@ -62,11 +62,119 @@ const _GLOSSARY_CORE = {
   upload_pulse: {
     title: 'Upload Pulse & Cadence Chart',
     category: 'Core Metrics',
-    p: 'A week-bucketed histogram illustrating catalog publishing consistency and release clustering over time.',
+    p: 'A week-bucketed bar chart showing upload rhythm over the last 90 days. Click any bar to view only that week\'s uploads right below.',
     t: 'Weekly upload distribution matrix highlighting bursts, gaps, and steady-state cadences.',
-    calc: 'Bucket_by_Week(uploads, last_12_months)',
-    read: 'Evenly distributed bars reflect disciplined production; sparse clusters reflect irregular release cycles.',
-    act: 'Use the Content Pipeline in Creator Studio to buffer drafts and smooth out production gaps.'
+    calc: 'Bucket_by_Week(uploads, last_90_days)',
+    read: 'Evenly distributed bars reflect consistent production; clicking a bar reveals exact thumbnails and views from that week.',
+    act: 'Click any active week bar to inspect which videos drove views that week.'
+  },
+  recent_upload_chart: {
+    title: 'Recent Upload Performance',
+    category: 'Overview & Discovery',
+    p: 'Click any data point (in Views mode) or bar (in Uploads / Month mode) to inspect video thumbnails and stats inline without leaving the page.',
+    t: 'Interactive trajectory comparing your recent uploads or monthly release cadence.',
+    calc: 'Per-video views (latest 15) or monthly upload count (last 6 months)',
+    read: 'Spikes pinpoint breakout packaging or topics; flat months show where cadence dipped.',
+    act: 'Click a peak point to inspect its thumbnail and launch a follow-up Blueprint.'
+  },
+  untapped_gem: {
+    title: 'Untapped Gem',
+    category: 'Ideas & Strategy',
+    p: 'A topic where competitors are getting strong views compared to their usual baseline, recent uploads are scarce, and your channel has 0 videos yet.',
+    t: 'High-demand, low-competition topic cluster with zero channel coverage.',
+    calc: 'Shrunken RPI >= 1.25x, recent 14d supply < 2, your uploads = 0',
+    read: 'Your highest-upside ideas when starting or growing a channel.',
+    act: 'Click Craft Title or Blueprint to ship your take before competitors flood it.'
+  },
+  proven_hit: {
+    title: 'Proven Hit',
+    category: 'Ideas & Strategy',
+    p: 'Topics that consistently pull above-average views across multiple creators and uploads.',
+    t: 'Validated niche staple with steady audience demand and repeatable click behavior.',
+    calc: 'Shrunken RPI >= 1.2x or steady multi-creator demand',
+    read: 'Safe, evergreen bets — bring a clearer hook, better visuals, or beginner angle to win clicks.',
+    act: 'Pair this topic with a strong curiosity angle in Title Sculptor.'
+  },
+  rising_now: {
+    title: 'Rising Now',
+    category: 'Ideas & Strategy',
+    p: 'Fresh keywords and sub-topics picking up early momentum across recent uploads.',
+    t: 'Emerging topic cluster with early traction and room for differentiated storytelling.',
+    calc: 'Observed in 2+ tracked uploads with active niche overlap',
+    read: 'Great for timely tutorials, tests, or fast-moving Shorts before the niche saturates.',
+    act: 'Test a quick YouTube Short or tutorial angle using Video Blueprint.'
+  },
+  typical_multiplier: {
+    title: 'Typical Performance Multiplier',
+    category: 'Ideas & Strategy',
+    p: 'Shows how much better this topic performs than a creator\'s usual video (e.g., 1.5x means 50% more views than typical).',
+    t: 'Empirical Bayes shrunken Relative Performance Index (K=15) protecting against single-video flukes.',
+    calc: '(n / (n + 15)) * Raw_RPI + (15 / (n + 15)) * 1.0',
+    read: 'Above 1.2x signals genuine topic demand; close to 1.0x is normal baseline performance.',
+    act: 'Prioritize topics at 1.3x or higher where your channel has few or zero videos.'
+  },
+  title_length_score: {
+    title: 'Title Length Score (25 pts)',
+    category: 'Creator Studio',
+    p: 'Measures character count. Sweet spot is 40–60 characters so your full promise stays readable on mobile and desktop.',
+    t: 'Optimal browse length balancing keyword clarity with zero mobile truncation.',
+    calc: '40–60 chars = 25 pts · 30–39 or 61–70 chars = 18 pts',
+    read: 'Titles over 70 chars lose key words at the end.',
+    act: 'Trim filler words and put your strongest benefit in the first 50 characters.'
+  },
+  title_niche_score: {
+    title: 'Niche Fit Score (35 pts)',
+    category: 'Creator Studio',
+    p: 'Checks whether your title includes proven topics and terms viewers already watch in your tracked niche.',
+    t: 'Matches title tokens against active niche topic clusters.',
+    calc: 'Weighted match against tracked niche demand signals (max 35 pts)',
+    read: 'Click the suggested "+ keyword" chips right below to boost niche relevance naturally.',
+    act: 'Combine 1 familiar search keyword with 1 curiosity hook.'
+  },
+  title_hook_score: {
+    title: 'Curiosity Hook Score (25 pts)',
+    category: 'Creator Studio',
+    p: 'Looks for strong click triggers: clear numbers (e.g. "5 Rules"), brackets/clarifiers, or power words ("Mistakes", "Why", "Secret").',
+    t: 'Heuristic check for specificity, pattern interrupts, and open loops.',
+    calc: 'Number (8) + Brackets (8) + Power Word (9)',
+    read: 'Vague titles like "My Project Update" give viewers no reason to tap.',
+    act: 'Add a concrete number, contrast, or specific mistake viewers want to avoid.'
+  },
+  title_clarity_score: {
+    title: 'Clarity Score (15 pts)',
+    category: 'Creator Studio',
+    p: 'Checks natural pacing (5–12 words) and strong opening capitalization so viewers grasp the video premise in under 1 second.',
+    t: 'Structural readability and word-count balance.',
+    calc: '5–12 words (10 pts) + strong opener (5 pts)',
+    read: 'Clean phrasing beats cluttered clickbait.',
+    act: 'Keep the sentence scannable on a small phone screen.'
+  },
+  mobile_fold_50: {
+    title: '50-Character Mobile Fold',
+    category: 'Creator Studio',
+    p: 'Over 70% of YouTube browse impressions happen on phones, where longer titles get cut off around character 50.',
+    t: 'Simulates mobile browse truncation before filming.',
+    calc: 'Visible slice [0..50] vs truncated slice [50..end]',
+    read: 'Green means your hook lands before the cutoff; Amber means the payoff might be hidden.',
+    act: 'Move your sharpest hook or number to the start of the title.'
+  },
+  dd_topics_guide: {
+    title: 'How Channel Topics Work',
+    category: 'Channel Deep Dive',
+    p: 'Automatically extracts recurring themes from this creator\'s full catalog. Click any topic card to filter down to the exact videos below.',
+    t: 'Overlays competitor topic performance against your own channel coverage.',
+    calc: 'Average views per topic grouped across uploaded videos',
+    read: 'Emerald "Untapped Gap" topics mean they succeed here and you have 0 videos covering it yet.',
+    act: 'Click a high-performing topic card to study their titles and launch a Blueprint.'
+  },
+  dd_compare_guide: {
+    title: 'Channel Comparison Guide',
+    category: 'Channel Deep Dive',
+    p: 'Benchmarks this channel against you and every other tracked creator across reach, typical views, catalog size, and engagement.',
+    t: 'Ranks all tracked creators interactively on any selected metric.',
+    calc: 'Live cohort ranking across selected metric',
+    read: 'Use Typical Views and Engagement Rate alongside Subscribers — big subscriber counts don\'t always mean high current engagement.',
+    act: 'Switch metric pills above the chart to compare strengths side by side.'
   },
   engagement: {
     title: 'Engagement Rate',
