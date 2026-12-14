@@ -197,7 +197,7 @@ $$\text{VRPI} = \text{Raw VRPI} \cdot \text{Age Decay Factor}$$
 - **Implementation**: `REFRESH MATERIALIZED VIEW CONCURRENTLY` is decoupled from the 5-minute snapshot worker into `/api/cron/refresh-baselines` (hourly off-peak cron) backed by `UNIQUE INDEX` on `channel_id`. (Roadmap: incremental rollup triggers for multi-tenant enterprise scale).
 
 ### 🔧 7. Frontend State Architecture & Signals Roadmap
-- **Current (v5.0)**: `WeakMap` identity cache and `requestAnimationFrame` 60fps batching in [`static/js/state.js`](file:///g:/Important%20Projects/Youtube%20Data%20Manager/static/js/state.js) for 100% zero-build-step Flask portability.
+- **Current (Studio Edition)**: `WeakMap` identity cache and `requestAnimationFrame` 60fps batching in [`static/js/state.js`](static/js/state.js) with 4-hour catalog caching (`yt_fullvids_<id>`) for 100% zero-build Flask portability.
 - **v5.1/v6.0 Signals Roadmap**: Direct integration with `@preact/signals-core` (2.0 KB ESM via jsDelivr) for zero-build, compiler-grade fine-grained reactivity.
 
 ---
@@ -205,17 +205,17 @@ $$\text{VRPI} = \text{Raw VRPI} \cdot \text{Age Decay Factor}$$
 ## ✨ Studio Edition Workspace & AI Co-Pilot
 
 - **4-Screen Creator Flow (`Overview` → `Competitors` → `Ideas` → `Studio`)**:
-  - **Overview**: Hero studio command center with custom architectural backdrop parallax, honest KPIs (no fabricated numbers), recent upload performance trajectory chart, **Smart Next Move**, and **"Ask AI Coach"** (`POST /api/ai/channel-coach`) for 3 tailored next-upload recommendations.
-  - **Competitors**: Unified YouTube search & instant autocomplete with **Niche Starter Chips** (`Tech & Coding`, `CAD & Engineering`, `Gaming`, `Personal Finance`, `Video Editing`, `Fitness`), focus-preserving table filtering, cohort summary cards, floating Compare Dock, and **Channel Deep Dive** (16:9 visual video cards, Shorts classification, upload timing forensics, and activity heatmap).
-  - **Ideas**: Plain-English opportunity cards categorized into **Untapped Gems**, **Proven Hits**, and **Rising Now**, complete with clickable reference video thumbnails, collapsible **Competition Heat Matrix**, and 1-click jumps to **Craft Title →** or **Blueprint**.
+  - **Overview**: Cinema hero command center with parallax backdrop, honest KPIs (no fabricated numbers), interactive **Recent Upload Performance** chart (click any **Views** point to open an inline 16:9 thumbnail spotlight + stats without leaving the page, or click any **Uploads / Month** bar to filter **Your Recent Uploads** below to that exact month), **Smart Next Move**, and **"Ask AI Coach"** (`POST /api/ai/channel-coach`).
+  - **Competitors (`Competitor Radar`)**: Cinema hero header, clickable cohort stat cards, unified YouTube search & autocomplete with **Niche Starter Chips** (`Tech & Coding`, `CAD & Engineering`, `Gaming`, `Personal Finance`, `Video Editing`, `Fitness`), **Table ↔ Cards** view toggle with focus-preserving filter, 16:9 mini latest-upload previews, subscriber reach bars, floating Compare Dock, and **Channel Deep Dive** (loads full catalog up to 500 videos via `/api/channels/<id>/videos/full`, live search, Shorts vs. Long-form segmentation, interactive **90-Day Upload Pulse** clickable week filter, metric-switching **Compare Leaderboard**, and clickable **Topics** video filter).
+  - **Ideas**: Plain-English 3-card quick guide strip + interactive tooltips categorizing topics into **Untapped Gems**, **Proven Hits**, and **Rising Now**, complete with clickable reference video thumbnails, collapsible **Competition Heat Matrix**, and 1-click jumps to **Craft Title →** or **Blueprint**.
   - **Studio (`Title Sculptor` | `Video Blueprint` | `My Pipeline`)**:
-    - **Title Sculptor**: Live 0–100 scoring across Length, Niche Fit, Curiosity Hook, and Clarity plus real-time 50-character mobile browse preview.
+    - **Title Sculptor**: Live 0–100 scoring across Length, Niche Fit, Curiosity Hook, and Clarity with hover explanations, clickable `+ keyword` niche chips, and real-time 50-character mobile browse preview.
     - **1-Click Video Blueprint (`POST /api/ai/video-blueprint`)**: Generates 3 high-CTR title options, a 15-second spoken intro hook, thumbnail visual brief, timestamped retention chapter outline (Long-Form Tutorial, Story/Challenge, or YouTube Short ≤ 60s), and SEO description/tags.
-    - **My Pipeline**: Visual production board (`Ideas` → `Production` → `Scheduled` → `Published`) with quick-add support.
+    - **My Pipeline**: Visual production board (`Ideas` → `Production` → `Scheduled` → `Published`) with quick-add support and live counter sync.
 - **Optional Free-Tier Google Gemini AI (`Settings → Gemini AI`)**:
   - Powered by the official `google-genai` SDK (`Interactions API`) supporting `gemini-3.5-flash-lite` (fast free-tier default) and `gemini-4-hydrogen`.
   - Paste a free key from Google AI Studio inside **Settings** (or set `GEMINI_API_KEY` in `.env`) and verify with **Save & Test Connection**. Everything continues working seamlessly in built-in template mode without a key.
-- **Dynamic Motion & Accessibility**: Top scroll progress bar, `document.startViewTransition` page transitions, IntersectionObserver reveal cards, progressive `.scroll-fill-text` illumination, pointer spotlight cards, spring-animated modals, and full `prefers-reduced-motion` + mobile (`390px`) support.
+- **Resilient Proxy & Dynamic Motion**: Server-side `maxresdefault.jpg` → `hqdefault.jpg` fallback in `/api/img-proxy`, creator avatar fallbacks, top scroll progress bar, `document.startViewTransition` page transitions, IntersectionObserver reveal cards, progressive `.scroll-fill-text` illumination, pointer spotlight cards, spring-animated modals, and full `prefers-reduced-motion` + mobile (`390px`) support.
 
 ---
 
