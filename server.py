@@ -88,6 +88,55 @@ IMG_CACHE_TTL = 60 * 60             # 1 hour
 _suggest_cache: dict[str, dict] = {}  # { q: { "data": [...], "ts": float } }
 SUGGEST_CACHE_TTL = 5 * 60           # 5 minutes
 
+# In-memory fallback video catalog when Supabase `public.videos` is not yet migrated
+_synced_videos_cache: dict[str, dict] = {}
+SYNCED_CACHE_MAX = 10000
+
+
+def _is_missing_table_error(exc: Exception) -> bool:
+    """Return True only when PostgREST/Postgres reports a missing table."""
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("pgrst205", "42p01", "could not find the table", "does not exist"))
+
+
+def _safe_int(value, default: int = 0) -> int:
+    """Convert finite numeric values to int without failing on formatted strings like '1.2K'."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else default
+    s = str(value).strip()
+    if not s:
+        return default
+    try:
+        f = float(s)
+        return int(f) if math.isfinite(f) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def _cached_video_catalog() -> list[dict]:
+    """Build a deduplicated catalog from in-memory synced/fetched caches."""
+    now = time.time()
+    by_id: dict[str, dict] = {}
+    for vid_id, row in _synced_videos_cache.items():
+        by_id[vid_id] = dict(row)
+    for key, cached in _full_cache.items():
+        if isinstance(key, str) and (now - cached.get("ts", 0)) < FULL_CACHE_TTL:
+            for v in cached.get("data", []):
+                vid = str(v.get("video_id") or v.get("id") or "").strip()
+                if vid and vid not in by_id:
+                    by_id[vid] = {**v, "channel_id": v.get("channel_id") or key}
+    for key, cached in _video_cache.items():
+        if isinstance(key, str) and (now - cached.get("ts", 0)) < VIDEO_CACHE_TTL:
+            for v in cached.get("data", []):
+                vid = str(v.get("video_id") or v.get("id") or "").strip()
+                if vid and vid not in by_id:
+                    by_id[vid] = {**v, "channel_id": v.get("channel_id") or key}
+    return list(by_id.values())
+
 
 # ─── Utilities ────────────────────────────────────────────────────────────────
 
@@ -133,16 +182,20 @@ def fmt_duration(secs: int) -> str:
     return f"{m}:{s:02d}"
 
 
-def classify_is_short(duration_seconds: int, thumb_width: int = 0, thumb_height: int = 0) -> bool:
+def classify_is_short(duration_seconds: int, thumb_width: int = 0, thumb_height: int = 0, title: str = "") -> bool:
     """
     Classify video as YouTube Short.
-    YouTube expanded Shorts to 3 min (180s) in Oct 2024 with orientation requirement.
+    YouTube Data API v3 returns letterboxed 16:9/4:3 thumbnail dimensions even for Shorts,
+    so duration <= 62s, explicit #short/#shorts tags (up to 183s), or vertical thumbnails indicate a Short.
     """
-    if duration_seconds is None or duration_seconds > 183:  # 180s cap + small encoding buffer
+    if duration_seconds is None or duration_seconds <= 0 or duration_seconds > 183:
         return False
-    if thumb_width and thumb_height:
-        return thumb_height > thumb_width  # vertical or square-leaning thumbnail
-    return duration_seconds <= 60
+    if thumb_width and thumb_height and thumb_height > thumb_width:
+        return True
+    if duration_seconds <= 62:
+        return True
+    t = (title or "").lower()
+    return "#shorts" in t or "#short" in t
 
 
 def best_thumb_info(thumbnails: dict):
@@ -388,22 +441,26 @@ def fetch_recent_videos(youtube, channel_id: str, n: int = 6) -> list:
         vs     = sm_st.get(vid_id, {})
         cd     = sm_cd.get(vid_id, {})
         dur_s  = parse_duration(cd.get("duration", ""))
+        thumb_url, tw, th = best_thumb_info(sn.get("thumbnails", {}))
         result.append({
-            "id":            vid_id,
-            "title":         sn.get("title", ""),
-            "date":          sn.get("publishedAt", "")[:10],
-            "published_at":  sn.get("publishedAt", ""),
-            "url":           f"https://youtube.com/watch?v={vid_id}",
-            "thumb":         best_thumb(sn.get("thumbnails", {})),
-            "views":         fmt(vs.get("viewCount", 0)),
-            "views_raw":     int(vs.get("viewCount", 0)),
-            "view_count":    int(vs.get("viewCount", 0)),
-            "likes":         fmt(vs.get("likeCount", 0)),
-            "like_count":    int(vs.get("likeCount", 0)),
-            "comments":      fmt(vs.get("commentCount", 0)),
-            "comment_count": int(vs.get("commentCount", 0)),
-            "duration_secs": dur_s,
-            "duration":      fmt_duration(dur_s),
+            "id":               vid_id,
+            "title":            sn.get("title", ""),
+            "date":             sn.get("publishedAt", "")[:10],
+            "published_at":     sn.get("publishedAt", ""),
+            "url":              f"https://youtube.com/watch?v={vid_id}",
+            "thumb":            thumb_url,
+            "thumbnail_width":  tw,
+            "thumbnail_height": th,
+            "views":            fmt(vs.get("viewCount", 0)),
+            "views_raw":        int(vs.get("viewCount", 0)),
+            "view_count":       int(vs.get("viewCount", 0)),
+            "likes":            fmt(vs.get("likeCount", 0)),
+            "like_count":       int(vs.get("likeCount", 0)),
+            "comments":         fmt(vs.get("commentCount", 0)),
+            "comment_count":    int(vs.get("commentCount", 0)),
+            "is_short":         classify_is_short(dur_s, tw, th, title=sn.get("title", "")),
+            "duration_secs":    dur_s,
+            "duration":         fmt_duration(dur_s),
         })
     return result
 
@@ -454,22 +511,24 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500, return_met
             dur_s  = parse_duration(cd.get("duration", ""))
             _, tw, th = best_thumb_info(sn.get("thumbnails", {}))
             result.append({
-                "id":            vid_id,
-                "title":         sn.get("title", ""),
-                "date":          sn.get("publishedAt", "")[:10],
-                "published_at":  sn.get("publishedAt", ""),
-                "url":           f"https://youtube.com/watch?v={vid_id}",
-                "thumb":         best_thumb(sn.get("thumbnails", {})),
-                "views":         fmt(vs.get("viewCount", 0)),
-                "views_raw":     int(vs.get("viewCount", 0)),
-                "view_count":    int(vs.get("viewCount", 0)),
-                "likes":         fmt(vs.get("likeCount", 0)),
-                "like_count":    int(vs.get("likeCount", 0)),
-                "comments":      fmt(vs.get("commentCount", 0)),
-                "comment_count": int(vs.get("commentCount", 0)),
-                "is_short":      classify_is_short(dur_s, tw, th),
-                "duration_secs": dur_s,
-                "duration":      fmt_duration(dur_s),
+                "id":               vid_id,
+                "title":            sn.get("title", ""),
+                "date":             sn.get("publishedAt", "")[:10],
+                "published_at":     sn.get("publishedAt", ""),
+                "url":              f"https://youtube.com/watch?v={vid_id}",
+                "thumb":            best_thumb(sn.get("thumbnails", {})),
+                "thumbnail_width":  tw,
+                "thumbnail_height": th,
+                "views":            fmt(vs.get("viewCount", 0)),
+                "views_raw":        int(vs.get("viewCount", 0)),
+                "view_count":       int(vs.get("viewCount", 0)),
+                "likes":            fmt(vs.get("likeCount", 0)),
+                "like_count":       int(vs.get("likeCount", 0)),
+                "comments":         fmt(vs.get("commentCount", 0)),
+                "comment_count":    int(vs.get("commentCount", 0)),
+                "is_short":         classify_is_short(dur_s, tw, th, title=sn.get("title", "")),
+                "duration_secs":    dur_s,
+                "duration":         fmt_duration(dur_s),
             })
     return {"videos": result, "complete": catalog_complete} if return_metadata else result
 
@@ -854,10 +913,9 @@ def sync_videos():
     if not channel_id or not isinstance(videos, list):
         return api_error("channel_id and videos array required", 400)
 
+    rows = []
     try:
-        sb = get_sb()
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        rows = []
         for v in videos:
             vid_id = v.get("video_id") or v.get("id")
             if not vid_id:
@@ -865,23 +923,39 @@ def sync_videos():
             dur = v.get("duration_seconds")
             if dur is None:
                 dur = v.get("duration_secs", 0)
-            tw = int(v.get("thumbnail_width") or 0)
-            th = int(v.get("thumbnail_height") or 0)
+            dur = _safe_int(dur, 0)
+            tw = _safe_int(v.get("thumbnail_width"), 0)
+            th = _safe_int(v.get("thumbnail_height"), 0)
             is_short = v.get("is_short")
-            if is_short is None:
-                is_short = classify_is_short(dur, tw, th)
+            if not isinstance(is_short, bool):
+                is_short = classify_is_short(dur, tw, th, title=v.get("title", ""))
 
             published_at = v.get("published_at") or v.get("date") or now_iso
             # Standardize date to ISO if needed
             if len(str(published_at)) == 10:
                 published_at = f"{published_at}T00:00:00Z"
 
-            views = int(v.get("views") or v.get("views_raw") or v.get("view_count") or 0)
-            likes = int(v.get("likes") or v.get("likes_raw") or v.get("like_count") or 0)
-            comments = int(v.get("comments") or v.get("comments_raw") or v.get("comment_count") or 0)
+            views = _safe_int(
+                v.get("view_count") if v.get("view_count") is not None
+                else v.get("views_raw") if v.get("views_raw") is not None
+                else v.get("views"),
+                0,
+            )
+            likes = _safe_int(
+                v.get("like_count") if v.get("like_count") is not None
+                else v.get("likes_raw") if v.get("likes_raw") is not None
+                else v.get("likes"),
+                0,
+            )
+            comments = _safe_int(
+                v.get("comment_count") if v.get("comment_count") is not None
+                else v.get("comments_raw") if v.get("comments_raw") is not None
+                else v.get("comments"),
+                0,
+            )
             thumb = v.get("thumbnail_url") or v.get("thumb") or ""
 
-            rows.append({
+            row = {
                 "video_id":         vid_id,
                 "channel_id":       channel_id,
                 "title":            v.get("title", ""),
@@ -895,8 +969,15 @@ def sync_videos():
                 "thumbnail_height": th,
                 "is_short":         bool(is_short),
                 "last_synced_at":   now_iso
-            })
+            }
+            rows.append(row)
+            if vid_id in _synced_videos_cache:
+                _synced_videos_cache.pop(vid_id)
+            elif len(_synced_videos_cache) >= SYNCED_CACHE_MAX:
+                _synced_videos_cache.pop(next(iter(_synced_videos_cache)))
+            _synced_videos_cache[vid_id] = row
 
+        sb = get_sb()
         if rows:
             # Batch upsert to Supabase
             for i in range(0, len(rows), 50):
@@ -908,6 +989,9 @@ def sync_videos():
 
         return jsonify({"synced": len(rows), "channel_id": channel_id})
     except Exception as exc:
+        if _is_missing_table_error(exc):
+            _baseline_cache["data"] = None
+            return jsonify({"synced": len(rows), "storage": "memory", "channel_id": channel_id}), 200
         print(f"[Supabase] sync_videos error: {exc}")
         # Return 200 with synced:0 and error note so client is never blocked
         return jsonify({"synced": 0, "error": str(exc), "channel_id": channel_id}), 200
@@ -921,6 +1005,7 @@ BASELINE_CACHE_TTL = 6 * 3600  # 6 hours
 @app.route("/api/channel-baselines")
 def get_channel_baselines():
     try:
+        load_channels(strict=True)
         rows, _ = read_video_catalog()
         videos = [v for row in rows if (v := normalize_video(row))]
         result = channel_baselines(videos)
@@ -2431,12 +2516,17 @@ def read_video_catalog(limit=10000):
     """Read deterministic pages; a single Supabase response is not a full catalog."""
     sb = get_sb()
     rows = []
-    for offset in range(0, limit, 1000):
-        page = sb.table("videos").select("video_id,channel_id,title,views,is_short,published_at,duration_seconds,thumbnail_url,last_synced_at").order("video_id").range(offset, offset + 999).execute().data or []
-        rows.extend(page)
-        if len(page) < 1000:
-            return rows, True
-    return rows, False
+    try:
+        for offset in range(0, limit, 1000):
+            page = sb.table("videos").select("video_id,channel_id,title,views,is_short,published_at,duration_seconds,thumbnail_url,last_synced_at").order("video_id").range(offset, offset + 999).execute().data or []
+            rows.extend(page)
+            if len(page) < 1000:
+                return rows, True
+        return rows, False
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            return _cached_video_catalog(), False
+        raise
 
 
 @app.route("/api/intelligence/topics", methods=["GET", "POST"])
@@ -2505,7 +2595,11 @@ def creator_ideas():
         return jsonify({"success": True, "storage": "cloud"})
     except ValueError:
         return api_error("Your workspace could not be identified", 400)
-    except Exception:
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            if request.method == "GET":
+                return jsonify({"ideas": [], "storage": "local", "available": False}), 200
+            return jsonify({"success": True, "storage": "local", "available": False}), 200
         return api_error("Cloud sync is unavailable. Keep your local copy and retry later.", 503)
 
 
@@ -2514,10 +2608,12 @@ def creator_delete_idea(idea_id):
     try:
         workspace = creator_workspace_key()
         get_sb().table("creator_ideas").delete().eq("workspace_key", workspace).eq("id", idea_id).execute()
-        return jsonify({"success": True})
+        return jsonify({"success": True, "storage": "cloud"})
     except ValueError:
         return api_error("Your workspace could not be identified", 400)
-    except Exception:
+    except Exception as exc:
+        if _is_missing_table_error(exc):
+            return jsonify({"success": True, "storage": "local", "available": False}), 200
         return api_error("Cloud removal could not be synced", 503)
 
 

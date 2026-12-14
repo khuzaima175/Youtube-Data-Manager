@@ -87,12 +87,19 @@ def test_cron_outliers():
 
 def test_score_title_endpoint():
     client = app.test_client()
-    resp = client.post("/api/intelligence/score-title", json={"title": "How SolidWorks 2026 Solves Sheet Metal K-Factor (Full Guide)"})
+    resp = client.post(
+        "/api/intelligence/score-title",
+        json={
+            "title": "How SolidWorks 2026 Solves Sheet Metal K-Factor (Full Guide)",
+            "topic": "SolidWorks sheet metal",
+        },
+    )
     assert resp.status_code == 200, f"Expected 200, got {resp.status_code}"
     data = resp.get_json()
     assert data.get("success") is True
-    assert data.get("score") > 70
-    assert data.get("is_hook_before_fold") is True
+    assert data.get("score") >= 75
+    assert data.get("score_kind") == "editorial heuristic"
+    assert data.get("predicted_ctr") is None
     assert "visible_title" in data
     print(f"PASS: /api/intelligence/score-title endpoint (Score: {data.get('score')})")
 

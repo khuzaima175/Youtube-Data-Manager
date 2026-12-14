@@ -111,10 +111,16 @@ class IntelligenceTests(unittest.TestCase):
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
+        server._synced_videos_cache.clear()
+        server._video_cache.clear()
+        server._full_cache.clear()
         self.db=FakeDatabase(fixture_rows(datetime.now(timezone.utc)))
         self.sb=patch.object(server,'get_sb',return_value=self.db);self.sb.start()
         self.client=server.app.test_client()
         self.addCleanup(self.sb.stop)
+        self.addCleanup(server._synced_videos_cache.clear)
+        self.addCleanup(server._video_cache.clear)
+        self.addCleanup(server._full_cache.clear)
     def test_canonical_api_and_recalculation_agree(self):
         result=self.client.get('/api/intelligence/topics').get_json()
         response=self.client.post('/api/recalculate-topic-metrics')
@@ -178,6 +184,66 @@ class RouteTests(unittest.TestCase):
             result=self.client.post('/api/channels/add',json={'q':'A competitor','is_primary':False})
         self.assertEqual(result.status_code,200)
         self.assertFalse(self.db.rows['channels'][0]['is_primary'])
+    def test_missing_videos_table_falls_back_to_synced_cache_and_not_503(self):
+        missing_exc=RuntimeError("{'message': \"Could not find the table 'public.videos' in the schema cache\", 'code': 'PGRST205'}")
+        real_table=self.db.table
+        def table_with_missing_videos(name):
+            if name=='videos':
+                m=Mock()
+                m.select.return_value=m;m.order.return_value=m;m.range.return_value=m;m.upsert.return_value=m
+                m.execute.side_effect=missing_exc
+                return m
+            return real_table(name)
+        with patch.object(self.db,'table',side_effect=table_with_missing_videos):
+            r_topics=self.client.get('/api/intelligence/topics?days=90&format=longform')
+            r_base=self.client.get('/api/channel-baselines')
+            self.assertEqual(r_topics.status_code,200)
+            self.assertEqual(r_base.status_code,200)
+            sync_payload={'channel_id':CHANNELS[1]['id'],'videos':[
+                {'id':'sync_vid_001','title':'Machining setup guide','views':'1.2K','view_count':1200,'likes':'12','like_count':12,'comments':'3','comment_count':3,'duration_secs':300,'published_at':datetime.now(timezone.utc).isoformat()}
+            ]}
+            r_sync=self.client.post('/api/videos/sync',json=sync_payload)
+            self.assertEqual(r_sync.status_code,200)
+            self.assertEqual(r_sync.get_json()['synced'],1)
+            r_topics_after=self.client.get('/api/intelligence/topics?days=90&format=longform')
+            self.assertEqual(r_topics_after.status_code,200)
+            self.assertEqual(len(r_topics_after.get_json()['videos']),1)
+    def test_fetch_recent_videos_sets_boolean_is_short(self):
+        yt=Mock()
+        yt.channels().list().execute.return_value={'items':[{'contentDetails':{'relatedPlaylists':{'uploads':'UUtest'}}}]}
+        yt.playlistItems().list().execute.return_value={'items':[
+            {'snippet':{'resourceId':{'videoId':'vid_short_1'},'title':'Quick Tip','publishedAt':'2026-10-01T00:00:00Z','thumbnails':{'maxres':{'url':'https://i.ytimg.com/vi/s1/maxresdefault.jpg','width':1280,'height':720}}}},
+            {'snippet':{'resourceId':{'videoId':'vid_long_01'},'title':'Full Guide','publishedAt':'2026-10-02T00:00:00Z','thumbnails':{'maxres':{'url':'https://i.ytimg.com/vi/l1/maxresdefault.jpg','width':1280,'height':720}}}}
+        ]}
+        yt.videos().list().execute.return_value={'items':[
+            {'id':'vid_short_1','statistics':{'viewCount':'500','likeCount':'10','commentCount':'1'},'contentDetails':{'duration':'PT45S'}},
+            {'id':'vid_long_01','statistics':{'viewCount':'1500','likeCount':'30','commentCount':'4'},'contentDetails':{'duration':'PT5M10S'}}
+        ]}
+        vids=server.fetch_recent_videos(yt,CHANNELS[0]['id'],n=2)
+        by_id={v['id']:v for v in vids}
+        self.assertIs(by_id['vid_short_1']['is_short'],True)
+        self.assertIs(by_id['vid_long_01']['is_short'],False)
+    def test_missing_creator_ideas_table_returns_local_mode_200(self):
+        missing_exc=RuntimeError("{'message': \"Could not find the table 'public.creator_ideas' in the schema cache\", 'code': 'PGRST205'}")
+        real_table=self.db.table
+        def table_with_missing_ideas(name):
+            if name=='creator_ideas':
+                m=Mock()
+                m.select.return_value=m;m.eq.return_value=m;m.limit.return_value=m;m.upsert.return_value=m;m.delete.return_value=m
+                m.execute.side_effect=missing_exc
+                return m
+            return real_table(name)
+        headers={'X-Creator-Workspace':'a'*40}
+        with patch.object(self.db,'table',side_effect=table_with_missing_ideas):
+            r_get=self.client.get('/api/creator/ideas',headers=headers)
+            self.assertEqual(r_get.status_code,200)
+            self.assertEqual(r_get.get_json()['storage'],'local')
+            r_post=self.client.post('/api/creator/ideas',headers=headers,json={'idea':{'id':'i1','title':'Test idea','stage':'idea'}})
+            self.assertEqual(r_post.status_code,200)
+            self.assertEqual(r_post.get_json()['storage'],'local')
+            r_del=self.client.delete('/api/creator/ideas/i1',headers=headers)
+            self.assertEqual(r_del.status_code,200)
+            self.assertEqual(r_del.get_json()['storage'],'local')
 
 
 if __name__=='__main__':unittest.main()

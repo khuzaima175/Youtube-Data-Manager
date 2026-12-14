@@ -100,31 +100,47 @@
     if (state.channels.length && !force) return state;
     loadingPromise = (async () => {
       state.loading = true; state.channelError = ''; emit();
+      let shouldAutoAnalyze = false;
       try {
         const { data } = await request('/api/channels');
         if (!Array.isArray(data)) throw new Error('Channel data could not be read.');
         state.channels = data; all = data;
+
+        let deviceCacheUsed = false;
+        data.forEach(ch => {
+          try {
+            const cached = JSON.parse(localStorage.getItem('yt_enrich_' + ch.id) || 'null');
+            if (cached && Array.isArray(cached.vids) && cached.vids.length <= 500 && Date.now() - cached.ts < ENRICH_TTL) {
+              _enrichCache[ch.id] = cached;
+              deviceCacheUsed = true;
+            }
+          } catch { /* Ignore invalid caches while preserving durable user work. */ }
+        });
+
         try {
           const { data: a } = await request(`/api/intelligence/topics?days=${state.range}&format=${state.format}`);
           state.analysis = a; state.videos = a.videos || []; state.analysisError = '';
           state.selectedTopic = a.topics.some(t => t.topic_id === state.selectedTopic) ? state.selectedTopic : a.topics[0]?.topic_id || null;
           _channelBaselinesCache = a.baselines || {};
           // Populate legacy inspectors from the same normalized catalog, without upstream calls.
-          let deviceCacheUsed = false;
           data.forEach(ch => {
-            try {
-              const cached=JSON.parse(localStorage.getItem('yt_enrich_'+ch.id)||'null');
-              if(cached && Array.isArray(cached.vids) && cached.vids.length<=500 && Date.now()-cached.ts<ENRICH_TTL){_enrichCache[ch.id]=cached;deviceCacheUsed=true;return;}
-            } catch { /* Ignore invalid caches while preserving durable user work. */ }
+            if (_enrichCache[ch.id]?.vids?.length) return;
             const vids = state.videos.filter(v => v.channel_id === ch.id).map(v => ({ ...v, id: v.video_id, views_raw: v.view_count, thumb: v.thumbnail }));
-            if (vids.length) _enrichCache[ch.id] = { vids, longForm: vids.filter(v => v.is_short === false), ts: 0, latestVideo: vids.sort((a,b) => b.published_at.localeCompare(a.published_at))[0] };
+            if (vids.length) _enrichCache[ch.id] = { vids, longForm: vids.filter(v => v.is_short === false), ts: 0, latestVideo: vids.sort((a, b) => b.published_at.localeCompare(a.published_at))[0] };
           });
-          buildTopicCache(true);
-          if(deviceCacheUsed)await calculate();
         } catch (err) { state.analysisError = err.message; }
+
+        buildTopicCache(true);
+        if (deviceCacheUsed) {
+          await calculate().catch(err => { state.analysisError = err.message; });
+        }
         try { const { data: s } = await request('/api/snapshots'); state.snapshots = s || {}; _snapshotsCache = state.snapshots; } catch { /* History is optional and remains unavailable. */ }
+        shouldAutoAnalyze = state.channels.length > 0 && sources().length === 0 && !state.analysisError && !analysisPromise;
       } catch (err) { state.channelError = err.message; }
       finally { state.loading = false; loadingPromise = null; emit(); }
+      if (shouldAutoAnalyze) {
+        analyze().catch(() => {});
+      }
       return state;
     })();
     return loadingPromise;
@@ -144,7 +160,7 @@
             _enrichCache[ch.id] = { vids, longForm: vids.filter(v => !isYouTubeShort(v)), ts: Date.now(),
               observedAt: response.headers.get('X-Observed-At'), catalogComplete: response.headers.get('X-Catalog-Complete') === 'true',
               deepScanned: deep, latestVideo: vids[0] || null };
-            localStorage.setItem('yt_enrich_' + ch.id, JSON.stringify(_enrichCache[ch.id]));
+            try { localStorage.setItem('yt_enrich_' + ch.id, JSON.stringify(_enrichCache[ch.id])); } catch { /* Storage quota exceeded; keep in-memory cache. */ }
             // Persist collected data for later server-side reads; failure does not discard analysis.
             await syncVideosToSupabase(ch.id, vids);
           } catch (err) { state.partialErrors.push(`${ch.name}: ${err.message}`); }
@@ -194,9 +210,18 @@
   function syncCloud() {
     cloudQueue = cloudQueue.catch(() => {}).then(async () => {
       try {
-        for (const id of disk.tombstones) await request('/api/creator/ideas/' + encodeURIComponent(id), { method: 'DELETE', headers: cloudHeaders() });
-        for (const idea of disk.ideas) await request('/api/creator/ideas', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ idea }) });
-        state.cloud = 'synced';
+        let synced = true;
+        for (const id of disk.tombstones) {
+          const { data } = await request('/api/creator/ideas/' + encodeURIComponent(id), { method: 'DELETE', headers: cloudHeaders() });
+          if (data.storage && data.storage !== 'cloud') { synced = false; break; }
+        }
+        if (synced) {
+          for (const idea of disk.ideas) {
+            const { data } = await request('/api/creator/ideas', { method: 'POST', headers: cloudHeaders(), body: JSON.stringify({ idea }) });
+            if (data.storage !== 'cloud') { synced = false; break; }
+          }
+        }
+        state.cloud = synced ? 'synced' : 'local';
       } catch { state.cloud = 'local'; }
       emit();
     });
@@ -205,6 +230,7 @@
   async function loadCloud() {
     try {
       const { data } = await request('/api/creator/ideas', { headers: cloudHeaders() });
+      if (data.storage !== 'cloud') { state.cloud = 'local'; emit(); return; }
       const next = jsonCopy(disk), map = new Map(next.ideas.map(c => [c.id, c]));
       (data.ideas || []).map(normalizeIdea).filter(Boolean).forEach(c => {
         if (!next.tombstones.includes(c.id) && (!map.has(c.id) || map.get(c.id).updatedAt < c.updatedAt)) map.set(c.id, c);

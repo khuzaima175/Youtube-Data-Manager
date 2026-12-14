@@ -172,7 +172,7 @@
     const id=b.dataset.id,channel=b.dataset.channel;
     if(action==='navigate'){if(page==='brief'&&brief){clearTimeout(draftTimer);try{D.storeDraft(brief);}catch{setBriefStatus('Draft has not been saved on this device.',true);return;}}sp(b.dataset.page);}
     if(action==='reload'){await D.load(true);render();}
-    if(action==='calculate'){await D.calculate().catch(err=>{S.analysisError=err.message;render();});}
+    if(action==='calculate'){if(!D.sources().length){await D.analyze();render();}else{await D.calculate().catch(err=>{S.analysisError=err.message;render();});}}
     if(action==='analyze'){b.disabled=true;await D.analyze();render();}
     if(action==='explore'){S.selectedTopic=b.dataset.topic;S.filter='all';S.query='';sp('radar');}
     if(action==='select-topic'){S.selectedTopic=b.dataset.topic;document.getElementById('cwIdeasResults').innerHTML=ideaResults();serializeStateToHash();icons();if(innerWidth<=800)document.querySelector('#cwIdeasResults .cw-evidence')?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});}
