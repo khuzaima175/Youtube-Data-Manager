@@ -214,7 +214,10 @@ async function renderDDOverview(ch) {
               return `
                 <a href="${esc(v.url)}" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border);text-decoration:none">
                   <span style="font-size:12px;color:var(--text-3);width:20px;text-align:center">#${i + 1}</span>
-                  <img src="${esc(proxyImg(v.thumb || ''))}" style="width:72px;height:40px;border-radius:4px;object-fit:cover;background:var(--surface-2)" alt="">
+                  <div class="vid-thumb-box" style="width:76px;height:43px;border-radius:6px;flex-shrink:0">
+                    <img src="${esc(ytThumb(v))}" data-vid="${esc(v.id || v.video_id || '')}" alt="" onerror="ytThumbError(this, '${esc(v.id || v.video_id || '')}')">
+                    <div class="vid-thumb-fallback"></div>
+                  </div>
                   <div style="flex:1;min-width:0">
                     <div style="font-size:13px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.title)}</div>
                     <div style="font-size:11px;color:var(--text-3);margin-top:2px">${ago(v.published_at || v.date)}</div>
@@ -448,13 +451,14 @@ async function renderDDVideos(ch) {
 
       ${seriesStripHtml}
 
-      <div id="ddVidListContainer" style="display:flex;flex-direction:column;gap:6px">
+      <div id="ddVidListContainer" class="vid-card-grid">
         ${renderDDVideoRows(allVids, ddVidFilter, ddVidPreset, 0, col, ch.id)}
       </div>
       <div id="ddVidLoadMore"></div>
     </div>`;
 
-  panel.querySelectorAll('.rev').forEach(r => r.classList.add('in'));
+  if (window.lucide) window.lucide.createIcons();
+  panel.querySelectorAll('.rev, .reveal-card').forEach(r => r.classList.add('in', 'is-visible'));
   updateDDLoadMore(ch.id, col);
 }
 
@@ -494,69 +498,62 @@ function getDDVidSorted(vids, formatFilter, sortPreset) {
   return list;
 }
 
+function _ddVideoCardHtml(v, i, chId, maxVc, myTopVids, isRival) {
+  const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+  const vel = Math.round(raceVelOf(v));
+  const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
+  const isShort = isYouTubeShort(v);
+  const pub = v.published_at || v.date;
+  const dur = v.duration || '';
+  const vid = v.id || v.video_id || '';
+  const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
+  const engColor = eng !== null ? (eng >= 4 ? 'var(--pos)' : eng >= 2 ? 'var(--amber)' : 'var(--text-3)') : 'var(--text-3)';
+  const copycat = isRival ? detectCopycatsForVideo(v, myTopVids) : null;
+
+  return `
+    <article class="vid-card spot-card reveal-card is-visible" style="--i: ${i % 9}">
+      <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
+        <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+        <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
+        ${isShort ? '<span class="vid-perf-pill rising">Short</span>' : ''}
+        ${dur ? `<span class="vid-dur-pill">${esc(dur)}</span>` : ''}
+      </a>
+      <div class="vid-card-body">
+        <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(v.title)}">${esc(v.title)}</a>
+        <div class="vid-card-meta">
+          <span class="mono" style="color:var(--text-1);font-weight:600">${fmtN(vc)} views</span>
+          <span>${ago(pub)}</span>
+        </div>
+        <div class="vid-card-actions">
+          <span class="mono" style="font-size:11px;color:var(--amber)">+${fmtN(vel)}/d</span>
+          <span class="mono" style="font-size:11px;color:${engColor}">${eng !== null ? eng + '% eng' : ''}</span>
+        </div>
+        ${copycat ? `<div style="font-size:10.5px;color:var(--amber);margin-top:2px">${copycat.overlapPct}% topic overlap with yours</div>` : ''}
+      </div>
+    </article>`;
+}
+
 function renderDDVideoRows(vids, formatFilter, sortPreset, page, col, chId) {
   const list = getDDVidSorted(vids, formatFilter, sortPreset);
   ddVidList = list;
   const maxVc = list.length ? Math.max(...list.map(v => parseInt(v.view_count ?? v.views_raw ?? 0))) : 1;
-  const PAGE = 10;
+  const PAGE = 12;
   const slice = list.slice(0, (page + 1) * PAGE);
 
-  if (!slice.length) return '<div style="color:var(--t3);padding:24px;text-align:center">No videos matching filters.</div>';
+  if (!slice.length) return '<div style="color:var(--text-3);padding:24px;text-align:center;grid-column:1/-1">No videos matching filters.</div>';
 
   const primary = all.find(c => c.is_primary) || all[0];
   const primaryId = primary?.id;
   const isRival = chId && chId !== primaryId;
   const myTopVids = (isRival && _enrichCache[primaryId]?.vids) ? _enrichCache[primaryId].vids.slice(0, 20) : [];
 
-  return slice.map((v, i) => {
-    const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
-    const vel = Math.round(raceVelOf(v));
-    const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
-    const isShort = isYouTubeShort(v);
-    const pct = maxVc > 0 ? Math.max(4, Math.round(vc / maxVc * 100)) : 4;
-    const pub = v.published_at || v.date;
-    const ageMs = pub ? Date.now() - new Date(pub).getTime() : Infinity;
-    const isNew = ageMs < 48 * 3600000;
-    const likeStr = (v.like_count > 0 || v.likes > 0) ? '👍 ' + fmtN(v.like_count || v.likes) : '';
-    const dur = v.duration || '';
-    const engColor = eng !== null ? (eng >= 4 ? 'var(--up)' : eng >= 2 ? 'var(--warn)' : 'var(--t3)') : 'var(--t3)';
-
-    // Copycat detection on rival videos
-    const copycat = isRival ? detectCopycatsForVideo(v, myTopVids) : null;
-
-    return `
-      <div class="dd-vrow rev" style="--i:${i % 10}" onclick="window.open('${esc(v.url)}','_blank')">
-        <span class="dd-vrow-rank">#${i + 1}</span>
-        <div class="dd-vrow-thumb-wrap">
-          <img class="dd-vrow-thumb" src="${esc(v.thumb || '')}" alt="" onerror="this.style.opacity='.3'">
-          ${isNew ? '<span class="vid-new-badge">NEW</span>' : ''}
-          ${isShort ? '<span class="dur-chip">Short</span>' : (dur ? `<span class="dur-chip">${esc(dur)}</span>` : '')}
-        </div>
-        <div class="dd-vrow-body">
-          <div class="dd-vrow-title">${esc(v.title)}</div>
-          <div class="dd-vrow-meta">
-            <span title="${esc(pub)}">${ago(pub)}</span>
-            ${likeStr ? `<span>${likeStr}</span>` : ''}
-            ${copycat ? `<span class="badge bdg-rd" style="font-size:9.5px" title="High token similarity with your video: '${esc(copycat.myTitle)}'">🕵️ ${copycat.overlapPct}% match with yours</span>` : ''}
-          </div>
-        </div>
-        <div class="dd-vrow-views-wrap">
-          <div class="dd-vrow-views">${fmtN(vc)} 👁</div>
-          <div class="dd-vrow-vsbar-track"><div class="dd-vrow-vsbar-fill" style="width:${pct}%;background:${col}"></div></div>
-        </div>
-        <div class="dd-vrow-vel">${fmtN(vel)}/day ⚡</div>
-        <div class="dd-vrow-eng" style="color:${engColor}">${eng !== null ? eng + '%' : '<span style="color:var(--t3)">—</span>'}</div>
-        <a class="dd-vrow-open" href="${esc(v.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Open on YouTube">
-          <span class="msi" style="font-size:16px">open_in_new</span>
-        </a>
-      </div>`;
-  }).join('');
+  return slice.map((v, i) => _ddVideoCardHtml(v, i, chId, maxVc, myTopVids, isRival)).join('');
 }
 
 function updateDDLoadMore(chId, col) {
   const btn = document.getElementById('ddVidLoadMore');
   if (!btn) return;
-  const PAGE = 10;
+  const PAGE = 12;
   const total = ddVidList.length;
   const shown = (ddVidPage + 1) * PAGE;
   const remaining = Math.max(0, total - shown);
@@ -565,13 +562,13 @@ function updateDDLoadMore(chId, col) {
     <button class="dd-loadmore-btn" onclick="ddLoadMore('${esc(chId)}','${esc(col)}')"
             title="Load more videos">
       <span class="msi" style="font-size:16px">expand_more</span>
-      Show ${Math.min(10, remaining)} more (${remaining} left)
+      Show ${Math.min(12, remaining)} more (${remaining} left)
     </button>`;
 }
 
 function ddLoadMore(chId, col) {
   ddVidPage++;
-  const PAGE = 10;
+  const PAGE = 12;
   const list = ddVidList;
   const slice = list.slice(ddVidPage * PAGE, (ddVidPage + 1) * PAGE);
   const maxVc = list.length ? Math.max(...list.map(v => parseInt(v.view_count ?? v.views_raw ?? 0))) : 1;
@@ -584,61 +581,12 @@ function ddLoadMore(chId, col) {
   const myTopVids = (isRival && _enrichCache[primaryId]?.vids) ? _enrichCache[primaryId].vids.slice(0, 20) : [];
 
   const offset = ddVidPage * PAGE;
-  const newHtml = slice.map((v, ii) => {
-    const i = offset + ii;
-    const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
-    const vel = Math.round(raceVelOf(v));
-    const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
-    const isShort = isYouTubeShort(v);
-    const pct = maxVc > 0 ? Math.max(4, Math.round(vc / maxVc * 100)) : 4;
-    const pub = v.published_at || v.date;
-    const ageMs = pub ? Date.now() - new Date(pub).getTime() : Infinity;
-    const isNew = ageMs < 48 * 3600000;
-    const likeStr = (v.like_count > 0 || v.likes > 0) ? '👍 ' + fmtN(v.like_count || v.likes) : '';
-    const dur = v.duration || '';
-    const engColor = eng !== null ? (eng >= 4 ? 'var(--up)' : eng >= 2 ? 'var(--warn)' : 'var(--t3)') : 'var(--t3)';
+  const newHtml = slice.map((v, ii) => _ddVideoCardHtml(v, offset + ii, chId, maxVc, myTopVids, isRival)).join('');
 
-    // Copycat detection on rival videos
-    const copycat = isRival ? detectCopycatsForVideo(v, myTopVids) : null;
-
-    return `
-      <div class="dd-vrow rev" style="--i:${ii}" onclick="window.open('${esc(v.url)}','_blank')">
-        <span class="dd-vrow-rank">#${i + 1}</span>
-        <div class="dd-vrow-thumb-wrap">
-          <img class="dd-vrow-thumb" src="${esc(v.thumb || '')}" alt="" onerror="this.style.opacity='.3'">
-          ${isNew ? '<span class="vid-new-badge">NEW</span>' : ''}
-          ${isShort ? '<span class="dur-chip">Short</span>' : (dur ? `<span class="dur-chip">${esc(dur)}</span>` : '')}
-        </div>
-        <div class="dd-vrow-body">
-          <div class="dd-vrow-title">${esc(v.title)}</div>
-          <div class="dd-vrow-meta">
-            <span title="${esc(pub)}">${ago(pub)}</span>
-            ${likeStr ? `<span>${likeStr}</span>` : ''}
-            ${copycat ? `<span class="badge bdg-rd" style="font-size:9.5px" title="High token similarity with your video: '${esc(copycat.myTitle)}'">🕵️ ${copycat.overlapPct}% match with yours</span>` : ''}
-          </div>
-        </div>
-        <div class="dd-vrow-views-wrap">
-          <div class="dd-vrow-views">${fmtN(vc)} 👁</div>
-          <div class="dd-vrow-vsbar-track"><div class="dd-vrow-vsbar-fill" style="width:${pct}%;background:${col}"></div></div>
-        </div>
-        <div class="dd-vrow-vel">${fmtN(vel)}/day ⚡</div>
-        <div class="dd-vrow-eng" style="color:${engColor}">${eng !== null ? eng + '%' : '<span style="color:var(--t3)">—</span>'}</div>
-        <a class="dd-vrow-open" href="${esc(v.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Open on YouTube">
-          <span class="msi" style="font-size:16px">open_in_new</span>
-        </a>
-      </div>`;
-  }).join('');
-
-  // Append rows
   const tempDiv = document.createElement('div');
   tempDiv.innerHTML = newHtml;
   while (tempDiv.firstChild) container.appendChild(tempDiv.firstChild);
-
-  // Trigger reveal on new rows
-  setTimeout(() => {
-    container.querySelectorAll('.rev:not(.in)').forEach(el => el.classList.add('in'));
-  }, 50);
-
+  if (window.lucide) window.lucide.createIcons();
   updateDDLoadMore(chId, col);
 }
 
@@ -664,10 +612,15 @@ async function renderDDGrowth(ch) {
 
   const snaps = Array.isArray(ddSnapshots) ? ddSnapshots : [];
   const snapsHtml = snaps.length >= 2
-    ? renderSnapshotLineChart(snaps, colorOf(ch))
-    : `<div style="padding:24px;text-align:center;color:var(--t3)">
-         <div style="font-size:13px;color:var(--t1);margin-bottom:4px">Timeline Building</div>
-         Record daily snapshots by refreshing this channel over time to see the growth trajectory.
+    ? `<div class="card">
+         <div class="sect-lbl" style="margin:0 0 10px 0">
+           <span class="msi">trending_up</span> Historical Growth Timeline (${snaps.length} snapshots)
+         </div>
+         ${renderSnapshotLineChart(snaps, colorOf(ch))}
+       </div>`
+    : `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-radius:12px;background:var(--surface-1);border:1px solid var(--border);font-size:12.5px;color:var(--text-2)">
+         <span><strong style="color:var(--text-1)">Growth Timeline:</strong> Collecting daily snapshots (${snaps.length} recorded so far) — sync this channel over multiple days to plot its curve.</span>
+         <button class="btn btn-gh btn-sm" onclick="refreshOne('${esc(ch.id)}')">Sync Now</button>
        </div>`;
 
   const heatmapVids = (Array.isArray(ddFullVideos) && ddFullVideos.length)
@@ -675,22 +628,19 @@ async function renderDDGrowth(ch) {
     : (_enrichCache[ch.id]?.vids || []);
 
   panel.innerHTML = `
-    <div class="rev" style="display:flex;flex-direction:column;gap:18px">
-      <div class="card">
-        <div class="sect-lbl" style="margin:0 0 10px 0">
-          <span class="msi">trending_up</span> Historical Growth Timeline (${snaps.length} snapshots)
-        </div>
-        ${snapsHtml}
-      </div>
+    <div class="rev in" style="display:flex;flex-direction:column;gap:18px">
+      ${snaps.length >= 2 ? snapsHtml : ''}
 
       ${renderDDTimingSection(ch)}
 
-      <div class="card">
+      <div class="card" style="padding:18px">
         <div class="sect-lbl" style="margin:0 0 10px 0">
           <span class="msi">calendar_month</span> Upload Activity Heatmap
         </div>
         ${renderCalendarHeatmap(heatmapVids)}
       </div>
+
+      ${snaps.length < 2 ? snapsHtml : ''}
     </div>`;
 
   panel.querySelectorAll('.rev').forEach(r => r.classList.add('in'));
@@ -767,7 +717,7 @@ function renderCalendarHeatmap(vids) {
       const count = dateMap[iso] || 0;
       const x = 16 + c * (size + gap);
       const y = r * (size + gap);
-      const fill = count === 0 ? 'var(--bg-3)' : count === 1 ? 'rgba(34, 211, 238, 0.35)' : count === 2 ? 'rgba(34, 211, 238, 0.65)' : 'var(--acc)';
+      const fill = count === 0 ? 'rgba(255,255,255,0.05)' : count === 1 ? 'rgba(255, 59, 48, 0.38)' : count === 2 ? 'rgba(255, 59, 48, 0.68)' : '#ff3b30';
       cells += `<rect class="cal-cell" x="${x}" y="${y}" width="${size}" height="${size}" rx="2" fill="${fill}" data-tip="${iso}: ${count} uploads" style="cursor:pointer"/>`;
     }
   }

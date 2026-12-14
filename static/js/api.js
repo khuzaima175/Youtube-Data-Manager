@@ -175,6 +175,39 @@ const _enrichQueue = [];
 let _enrichActiveWorkers = 0;
 const MAX_ENRICH_CONCURRENCY = 2;
 
+function _hydrateEnrichRecord(ch, raw) {
+  if (!raw || !Array.isArray(raw.vids)) return raw;
+  const now = Date.now();
+  const vids = raw.vids;
+  const longForm = Array.isArray(raw.longForm) ? raw.longForm : vids.filter(v => !isYouTubeShort(v));
+  const sorted = [...longForm].sort((a, b) => new Date(b.published_at || b.date) - new Date(a.published_at || a.date));
+  const sp30 = Array.isArray(raw.sp30) && raw.sp30.length
+    ? raw.sp30
+    : sorted.slice(0, 10).map(v => parseInt(v.view_count ?? v.views_raw ?? 0) || 0).reverse();
+  const viewCounts = sorted.map(v => parseInt(v.view_count ?? v.views_raw ?? 0) || 0).filter(n => n > 0).sort((a, b) => a - b);
+  const medianViews = raw.medianViews || (viewCounts.length ? viewCounts[Math.floor(viewCounts.length / 2)] : (ch?.avg_views_raw || 0));
+  const vids30d = typeof raw.vids30d === 'number'
+    ? raw.vids30d
+    : vids.filter(v => (now - new Date(v.published_at || v.date).getTime()) <= 30 * 864e5).length;
+  const latestV = raw.latestVideo || sorted[0] || vids[0] || null;
+  const latestVpd = raw.latestVpd || (latestV ? viewsPerDay(latestV.view_count ?? latestV.views_raw, latestV.published_at || latestV.date) : 0);
+  const sample = sorted.slice(0, 5);
+  const engValues = sample.map(v => calcEngagementRate(v.like_count, v.comment_count, v.view_count ?? v.views_raw)).filter(r => r !== null);
+  const avgEng = typeof raw.engagement === 'number' ? raw.engagement : (engValues.length ? parseFloat((engValues.reduce((a, b) => a + b, 0) / engValues.length).toFixed(1)) : 0);
+
+  return {
+    ...raw,
+    vids,
+    longForm,
+    sp30,
+    medianViews,
+    vids30d,
+    engagement: avgEng,
+    latestVpd,
+    latestVideo: latestV
+  };
+}
+
 async function enrich(channelId, forceRefresh = false) {
   const ch = all.find(c => c.id === channelId);
   if (!ch) return null;
@@ -183,6 +216,7 @@ async function enrich(channelId, forceRefresh = false) {
   const storageKey = 'yt_enrich_' + channelId;
 
   if (!forceRefresh && _enrichCache[channelId] && (now - _enrichCache[channelId].ts) < ENRICH_TTL) {
+    _enrichCache[channelId] = _hydrateEnrichRecord(ch, _enrichCache[channelId]);
     return _enrichCache[channelId];
   }
 
@@ -190,8 +224,8 @@ async function enrich(channelId, forceRefresh = false) {
     try {
       const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
       if (stored && (now - stored.ts) < ENRICH_TTL) {
-        _enrichCache[channelId] = stored;
-        return stored;
+        _enrichCache[channelId] = _hydrateEnrichRecord(ch, stored);
+        return _enrichCache[channelId];
       }
     } catch { }
   }
@@ -243,7 +277,7 @@ async function processEnrichQueue() {
       else if (streak > 0) break;
     }
 
-    const data = {
+    const data = _hydrateEnrichRecord(ch, {
       ts: now,
       vids,
       longForm,
@@ -253,7 +287,7 @@ async function processEnrichQueue() {
       audiencePct,
       streak,
       latestVideo: latestV || null,
-    };
+    });
 
     _enrichCache[channelId] = data;
     try { localStorage.setItem('yt_enrich_' + channelId, JSON.stringify(data)); } catch { }
@@ -502,4 +536,67 @@ async function loadAllSnapshots() {
   } catch { }
   _snapshotsCache = {};
   return _snapshotsCache;
+}
+
+/* ── 2. Gemini AI Settings & Creator Co-Pilot Helpers ─────────────────────── */
+window._aiStatus = { configured: false, source: 'none', masked_key: '', model: 'gemini-3.5-flash-lite', models: [] };
+
+function updateAiReadyDot() {
+  const dot = document.getElementById('aiReadyDot');
+  if (dot) dot.style.display = window._aiStatus?.configured ? 'block' : 'none';
+}
+
+async function fetchAiStatus() {
+  try {
+    const r = await apiFetch('/api/settings/ai');
+    if (r.ok) {
+      window._aiStatus = await r.json();
+      updateAiReadyDot();
+    }
+  } catch { }
+  return window._aiStatus;
+}
+
+async function saveAiSettings(payload) {
+  const r = await apiFetch('/api/settings/ai', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await r.json();
+  if (r.ok && data) {
+    window._aiStatus = data;
+    updateAiReadyDot();
+  }
+  return { ok: r.ok, data };
+}
+
+async function testAiSettings(payload) {
+  const r = await apiFetch('/api/settings/ai/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, data };
+}
+
+async function requestVideoBlueprint(payload) {
+  const r = await apiFetch('/api/ai/video-blueprint', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  if (!r.ok) throw new Error('Blueprint request failed');
+  return r.json();
+}
+
+async function requestChannelCoach(payload) {
+  const r = await apiFetch('/api/ai/channel-coach', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {})
+  });
+  if (!r.ok) throw new Error('Channel coach request failed');
+  return r.json();
 }

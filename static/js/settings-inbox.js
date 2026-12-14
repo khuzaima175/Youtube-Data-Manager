@@ -311,12 +311,18 @@ function saveUserPrefs() {
   try { localStorage.setItem('yt_user_prefs', JSON.stringify(userPrefs)); } catch { }
 }
 
-let settingsTab = 'topics'; // 'topics' | 'alerts' | 'timing' | 'data' | 'theme'
+let settingsTab = 'ai'; // 'ai' | 'workspace' | 'data'
+let _geminiKeyVisible = false;
 
-function openSettingsModal() {
+async function openSettingsModal(initialTab = null) {
+  if (initialTab) settingsTab = initialTab;
   document.getElementById('settingsOvrl')?.classList.add('open');
   document.getElementById('settingsModal')?.classList.add('open');
   switchSettingsTab(settingsTab);
+  if (typeof fetchAiStatus === 'function') {
+    await fetchAiStatus();
+    if (settingsTab === 'ai') renderSettingsBody();
+  }
 }
 
 function closeSettingsModal() {
@@ -325,246 +331,259 @@ function closeSettingsModal() {
 }
 
 function switchSettingsTab(tab) {
-  settingsTab = tab;
+  settingsTab = tab || 'ai';
+  const map = { ai: 'setTabAi', workspace: 'setTabWorkspace', data: 'setTabData' };
   document.querySelectorAll('#settingsModalSeg .vid-seg-btn').forEach(b => {
-    b.classList.toggle('on', b.id === 'setTab' + tab.charAt(0).toUpperCase() + tab.slice(1));
+    b.classList.toggle('on', b.id === map[settingsTab]);
   });
   renderSettingsBody();
+}
+
+function toggleGeminiKeyVisibility() {
+  _geminiKeyVisible = !_geminiKeyVisible;
+  const inp = document.getElementById('geminiKeyInput');
+  if (inp) inp.type = _geminiKeyVisible ? 'text' : 'password';
+  const btn = document.getElementById('geminiEyeBtn');
+  if (btn) {
+    btn.innerHTML = `<i data-lucide="${_geminiKeyVisible ? 'eye-off' : 'eye'}" style="width:14px;height:14px"></i>`;
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+async function handleSaveAndTestGemini() {
+  const keyInp = document.getElementById('geminiKeyInput');
+  const modelSel = document.getElementById('geminiModelSelect');
+  const statusEl = document.getElementById('geminiTestFeedback');
+  const btn = document.getElementById('geminiSaveTestBtn');
+
+  const rawKey = (keyInp?.value || '').trim();
+  const model = modelSel?.value || 'gemini-3.5-flash-lite';
+
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin" style="width:13px;height:13px"></span> Saving & Testing…';
+  }
+  if (statusEl) {
+    statusEl.innerHTML = '';
+  }
+
+  try {
+    const savePayload = { model };
+    if (rawKey) savePayload.api_key = rawKey;
+    const saved = await saveAiSettings(savePayload);
+    if (!saved.ok) throw new Error(saved.data?.error || 'Could not save settings');
+
+    const hasAnyKey = rawKey || window._aiStatus?.configured;
+    if (!hasAnyKey) {
+      renderSettingsBody();
+      toast('Model preference saved (add a Gemini key to enable AI mode)', 's');
+      return;
+    }
+
+    const tested = await testAiSettings({ api_key: rawKey || undefined, model });
+    if (tested.ok && tested.data?.success) {
+      toast(tested.data.message || 'Gemini AI connected!', 's');
+      renderSettingsBody();
+      const fb = document.getElementById('geminiTestFeedback');
+      if (fb) fb.innerHTML = `<span style="color:var(--pos);font-size:12px;font-weight:500">✓ ${esc(tested.data.message)}</span>`;
+    } else {
+      const errMsg = tested.data?.error || 'Verification failed. Double-check your Gemini API key.';
+      toast('Gemini key verification failed', 'e');
+      if (statusEl) statusEl.innerHTML = `<span style="color:var(--accent);font-size:12px">${esc(errMsg)}</span>`;
+    }
+  } catch (err) {
+    toast(err.message || 'Failed to update AI settings', 'e');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="sparkles" style="width:13px;height:13px"></i> Save &amp; Test Connection';
+      if (window.lucide) window.lucide.createIcons();
+    }
+  }
+}
+
+async function handleClearGeminiKey() {
+  const res = await saveAiSettings({ clear_key: true });
+  if (res.ok) {
+    toast('Saved Gemini key removed', 's');
+    renderSettingsBody();
+  }
 }
 
 function renderSettingsBody() {
   const body = document.getElementById('settingsPanelBody');
   if (!body) return;
 
-  if (settingsTab === 'topics') {
-    body.innerHTML = `
-      <div>
-        <div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px">Custom Stopwords Filter</div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Exclude generic niche terms from the topic intelligence engine.</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-          ${userPrefs.customStopwords.map((w, idx) => `
-            <span class="chip" style="display:inline-flex;align-items:center;gap:6px;padding:3px 8px">
-              <span>${esc(w)}</span>
-              <span style="cursor:pointer;color:var(--down);font-weight:700" onclick="removeCustomStopword(${idx})">✕</span>
-            </span>`).join('')}
-          ${!userPrefs.customStopwords.length ? '<span style="font-size:11px;color:var(--t4)">No custom stopwords added yet.</span>' : ''}
-        </div>
-        <div style="display:flex;gap:6px">
-          <input type="text" id="addStopwordInp" placeholder="Add stopword (e.g. review, ep)..."
-            style="flex:1;padding:6px 10px;font-size:11.5px;background:var(--bg-3);border:1px solid var(--line-1);border-radius:var(--r-s);color:var(--t1);outline:none">
-          <button class="btn btn-acc btn-sm" onclick="addCustomStopword()">+ Add</button>
-        </div>
-      </div>
+  if (settingsTab === 'ai') {
+    const ai = window._aiStatus || { configured: false, source: 'none', masked_key: '', model: 'gemini-3.5-flash-lite', models: [] };
+    const models = ai.models?.length ? ai.models : [
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Fastest · Free Tier)' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Deeper Strategy)' }
+    ];
+    const badgeClass = ai.configured ? 'idea-badge gem' : 'idea-badge rising';
+    const badgeLabel = ai.source === 'env'
+      ? 'Connected via .env'
+      : ai.configured
+        ? 'Connected (' + ai.masked_key + ')'
+        : 'Built-In Mode (No Key Yet)';
 
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px">Topic Aliases & Synonym Merge</div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Merge synonyms under a single canonical topic keyword.</div>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
-          ${Object.entries(userPrefs.topicAliases).map(([from, to]) => `
-            <div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg-3);padding:6px 10px;border-radius:var(--r-s);font-size:11.5px">
-              <span><strong style="color:var(--acc)">${esc(from)}</strong> → <span style="color:var(--t1)">${esc(to)}</span></span>
-              <button class="icon-btn" style="width:20px;height:20px;color:var(--down)" onclick="removeTopicAlias('${esc(from)}')">✕</button>
-            </div>`).join('')}
-        </div>
-        <div style="display:flex;gap:6px">
-          <input type="text" id="aliasFromInp" placeholder="From (e.g. gdt)" style="flex:1;padding:6px 10px;font-size:11px;background:var(--bg-3);border:1px solid var(--line-1);border-radius:var(--r-s);color:var(--t1);outline:none">
-          <input type="text" id="aliasToInp" placeholder="To (e.g. geometric dimensioning)" style="flex:1;padding:6px 10px;font-size:11px;background:var(--bg-3);border:1px solid var(--line-1);border-radius:var(--r-s);color:var(--t1);outline:none">
-          <button class="btn btn-acc btn-sm" onclick="addTopicAlias()">+ Link</button>
-        </div>
-      </div>
-
-      <div style="padding-top:10px;border-top:1px solid var(--line-1);display:flex;justify-content:flex-end">
-        <button class="btn btn-gh btn-sm" onclick="rebuildTopicEngine()"><span class="msi">refresh</span> Rebuild Topic Index</button>
-      </div>`;
-  } else if (settingsTab === 'alerts') {
     body.innerHTML = `
-      <!-- Outlier Radar Webhooks Section (Phase 5) -->
-      <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:14px;margin-bottom:16px">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-          <div style="display:flex;align-items:center;gap:6px">
-            <i data-lucide="radio" style="width:15px;height:15px;color:var(--accent)"></i>
-            <span style="font-size:13px;font-weight:600;color:var(--text-1)">Outlier Radar Webhook Dispatcher</span>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border);display:flex;flex-direction:column;gap:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:14px;font-weight:700;color:var(--text-1)">Google Gemini AI Co-Pilot</div>
+              <div style="font-size:12px;color:var(--text-3);margin-top:2px">Powers AI Channel Coach, Video Blueprints, and Title Archetypes. Free-tier keys work out of the box.</div>
+            </div>
+            <span class="${badgeClass}">${esc(badgeLabel)}</span>
           </div>
-          <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-2);cursor:pointer">
-            <input type="checkbox" id="webhookEnabledInp" ${userPrefs.webhook?.enabled ? 'checked' : ''} onchange="toggleWebhookEnabled(this.checked)" style="accent-color:var(--accent)">
-            <span>Active</span>
-          </label>
-        </div>
-        <div style="font-size:11px;color:var(--text-3);margin-bottom:12px;line-height:1.4">
-          Automated background worker sends rich embeds to Discord / Slack whenever a competitor publishes a breakout outlier video (&ge;2.5&times; velocity).
-        </div>
 
-        <div style="display:flex;flex-direction:column;gap:10px">
           <div>
-            <label style="font-size:11px;font-weight:500;color:var(--text-2);margin-bottom:4px;display:block">Discord / Slack Webhook URL:</label>
-            <input type="url" id="webhookUrlInp" value="${esc(userPrefs.webhook?.webhook_url || '')}" placeholder="https://discord.com/api/webhooks/..."
-              style="width:100%;padding:7px 10px;font-size:12px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);outline:none">
-          </div>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-            <div>
-              <label style="font-size:11px;font-weight:500;color:var(--text-2);margin-bottom:4px;display:block">Platform:</label>
-              <select id="webhookPlatformInp" style="width:100%;padding:6px 8px;font-size:11.5px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);outline:none">
-                <option value="discord" ${userPrefs.webhook?.platform === 'discord' ? 'selected' : ''}>Discord Webhook</option>
-                <option value="slack" ${userPrefs.webhook?.platform === 'slack' ? 'selected' : ''}>Slack Webhook</option>
-              </select>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;gap:8px">
+              <label for="geminiKeyInput" style="font-size:12px;font-weight:600;color:var(--text-2)">Gemini API Key</label>
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="font-size:11.5px;color:var(--accent);text-decoration:none;display:inline-flex;align-items:center;gap:4px">
+                Get free key <i data-lucide="external-link" style="width:11px;height:11px"></i>
+              </a>
             </div>
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                <label style="font-size:11px;font-weight:500;color:var(--text-2)">Min VRPI Multiplier:</label>
-                <span class="badge" style="font-size:10px" id="lblWebhookVrpi">${(userPrefs.webhook?.min_vrpi || 2.5).toFixed(1)}&times;</span>
+            <div style="display:flex;gap:8px;align-items:center">
+              <div style="position:relative;flex:1">
+                <input type="${_geminiKeyVisible ? 'text' : 'password'}" id="geminiKeyInput"
+                  placeholder="${ai.configured ? 'Key saved (' + esc(ai.masked_key) + ') — paste to replace' : 'Paste AIza… key (saved locally, never exposed)'}"
+                  autocomplete="off"
+                  style="width:100%;padding:9px 38px 9px 12px;font-size:13px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:10px;color:var(--text-1);outline:none" />
+                <button type="button" id="geminiEyeBtn" class="icon-btn" onclick="toggleGeminiKeyVisibility()" aria-label="Toggle key visibility"
+                  style="position:absolute;right:5px;top:50%;transform:translateY(-50%);width:28px;height:28px;border:none;background:transparent">
+                  <i data-lucide="${_geminiKeyVisible ? 'eye-off' : 'eye'}" style="width:14px;height:14px"></i>
+                </button>
               </div>
-              <input type="range" min="1.5" max="5.0" step="0.1" value="${userPrefs.webhook?.min_vrpi || 2.5}" id="webhookVrpiSlider"
-                style="width:100%;accent-color:var(--accent)" oninput="document.getElementById('lblWebhookVrpi').textContent = parseFloat(this.value).toFixed(1) + '×'">
+              ${ai.source === 'settings' ? `
+                <button type="button" class="btn btn-gh btn-sm" onclick="handleClearGeminiKey()" title="Remove saved key">
+                  <i data-lucide="trash-2" style="width:13px;height:13px"></i> Clear
+                </button>` : ''}
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;padding-top:8px;border-top:1px solid var(--border);justify-content:flex-end">
-            <button class="btn btn-gh btn-sm" onclick="testOutlierWebhook()">
-              <i data-lucide="send" style="width:12px;height:12px"></i> Test Alert
-            </button>
-            <button class="btn btn-acc btn-sm" onclick="saveOutlierWebhook()">
-              <i data-lucide="save" style="width:12px;height:12px"></i> Save Webhook
+          <div>
+            <label for="geminiModelSelect" style="font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:6px;display:block">Preferred Model</label>
+            <select id="geminiModelSelect" style="width:100%;padding:9px 12px;font-size:13px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);outline:none">
+              ${models.map(m => `<option value="${esc(m.id)}" ${ai.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+            </select>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid var(--border)">
+            <div id="geminiTestFeedback" style="font-size:12px;color:var(--text-3)">
+              ${ai.configured ? 'Ready for Video Blueprints, AI Coach & Title Ideas.' : 'Works offline even without a key via built-in templates.'}
+            </div>
+            <button type="button" id="geminiSaveTestBtn" class="btn btn-acc btn-sm" onclick="handleSaveAndTestGemini()">
+              <i data-lucide="sparkles" style="width:13px;height:13px"></i> Save &amp; Test Connection
             </button>
           </div>
         </div>
-      </div>
-
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--text-1)">🕵️ Copycat Match Sensitivity</div>
-          <span class="badge" id="lblCopycat">${userPrefs.copycatThreshold}% Overlap</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--text-3);margin-bottom:8px">Minimum token overlap ratio to flag competitor uploads as copycats.</div>
-        <input type="range" min="40" max="90" step="5" value="${userPrefs.copycatThreshold}"
-          style="width:100%;accent-color:var(--accent)" oninput="updateAlertPref('copycatThreshold', this.value, 'lblCopycat', '% Overlap')">
-      </div>
-
-      <div style="padding-top:14px;border-top:1px solid var(--border)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--text-1)">⚡ Collision Size Multiplier</div>
-          <span class="badge" id="lblCollision">${userPrefs.collisionRatio}× Size</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--text-3);margin-bottom:8px">Competitor must be at least this much larger than your channel to flag traffic cannibalization.</div>
-        <input type="range" min="1.2" max="3.5" step="0.1" value="${userPrefs.collisionRatio}"
-          style="width:100%;accent-color:var(--accent)" oninput="updateAlertPref('collisionRatio', this.value, 'lblCollision', '× Size')">
-      </div>
-
-      <div style="padding-top:14px;border-top:1px solid var(--border)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--text-1)">🚀 Viral Surge Velocity Trigger</div>
-          <span class="badge" id="lblSurge">${fmtN(userPrefs.surgeVelThreshold)}/day</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--text-3);margin-bottom:8px">Daily view rate threshold to flag viral competitor breakout videos in Field Feed.</div>
-        <input type="range" min="500" max="10000" step="500" value="${userPrefs.surgeVelThreshold}"
-          style="width:100%;accent-color:var(--accent)" oninput="updateAlertPref('surgeVelThreshold', this.value, 'lblSurge', '/day', true)">
       </div>`;
-  } else if (settingsTab === 'timing') {
-    const tm = userPrefs.timing || { minAge: 3, maxAge: 180, tier1: 10, tier2: 30, minCellN: 3 };
+  } else if (settingsTab === 'workspace') {
     body.innerHTML = `
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">🌱 Minimum Video Age Threshold</div>
-          <span class="badge bdg-pr" id="lblTmMinAge">${tm.minAge} days</span>
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border)">
+          <div style="font-size:13.5px;font-weight:700;color:var(--text-1);margin-bottom:4px">Ignored Words</div>
+          <div style="font-size:12px;color:var(--text-3);margin-bottom:10px">Hide generic words you don't want appearing in Ideas or Topic Radar.</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+            ${userPrefs.customStopwords.map((w, idx) => `
+              <span class="chip" style="display:inline-flex;align-items:center;gap:6px;padding:4px 9px">
+                <span>${esc(w)}</span>
+                <span style="cursor:pointer;color:var(--accent);font-weight:700" onclick="removeCustomStopword(${idx})">×</span>
+              </span>`).join('')}
+            ${!userPrefs.customStopwords.length ? '<span style="font-size:12px;color:var(--text-3)">No ignored words added yet.</span>' : ''}
+          </div>
+          <div style="display:flex;gap:8px">
+            <input type="text" id="addStopwordInp" placeholder="e.g. vlog, episode, part…"
+              style="flex:1;padding:8px 11px;font-size:12.5px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);outline:none" />
+            <button type="button" class="btn btn-acc btn-sm" onclick="addCustomStopword()">Add Word</button>
+          </div>
         </div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Videos younger than this are excluded from timing averages to prevent launch-spike distortion.</div>
-        <input type="range" min="1" max="7" step="1" value="${tm.minAge}"
-          style="width:100%;accent-color:var(--acc)" oninput="updateTimingPref('minAge', this.value, 'lblTmMinAge', ' days')">
-      </div>
 
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">🌲 Maximum Video Age Window</div>
-          <span class="badge bdg-pr" id="lblTmMaxAge">${tm.maxAge} days</span>
+        <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border)">
+          <div style="font-size:13.5px;font-weight:700;color:var(--text-1);margin-bottom:4px">Merge Similar Topics</div>
+          <div style="font-size:12px;color:var(--text-3);margin-bottom:10px">Combine abbreviations or spelling variants into one topic.</div>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+            ${Object.entries(userPrefs.topicAliases).map(([from, to]) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;background:var(--surface-1);padding:7px 11px;border-radius:10px;border:1px solid var(--border);font-size:12.5px">
+                <span><strong style="color:var(--accent)">${esc(from)}</strong> → <span style="color:var(--text-1)">${esc(to)}</span></span>
+                <button type="button" class="icon-btn" style="width:24px;height:24px" onclick="removeTopicAlias('${esc(from)}')" title="Remove"><i data-lucide="x" style="width:12px;height:12px"></i></button>
+              </div>`).join('')}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <input type="text" id="aliasFromInp" placeholder="From (e.g. gdt)" style="flex:1;min-width:120px;padding:8px 11px;font-size:12.5px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);outline:none" />
+            <input type="text" id="aliasToInp" placeholder="Merge into (e.g. tolerances)" style="flex:1;min-width:140px;padding:8px 11px;font-size:12.5px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);outline:none" />
+            <button type="button" class="btn btn-gh btn-sm" onclick="addTopicAlias()">Merge</button>
+          </div>
         </div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Videos older than this are excluded because long-term SEO/evergreen ranking supersedes slot timing.</div>
-        <input type="range" min="30" max="365" step="15" value="${tm.maxAge}"
-          style="width:100%;accent-color:var(--acc)" oninput="updateTimingPref('maxAge', this.value, 'lblTmMaxAge', ' days')">
-      </div>
 
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">📊 Tier 1 Threshold (Day Strip)</div>
-          <span class="badge bdg-pr" id="lblTmTier1">${tm.tier1} uploads</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Mature upload count needed to unlock the 7-day strip timing view.</div>
-        <input type="range" min="5" max="20" step="1" value="${tm.tier1}"
-          style="width:100%;accent-color:var(--acc)" oninput="updateTimingPref('tier1', this.value, 'lblTmTier1', ' uploads')">
-      </div>
-
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">🔥 Tier 2 Threshold (7×12 Grid)</div>
-          <span class="badge bdg-pr" id="lblTmTier2">${tm.tier2} uploads</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Mature upload count needed to unlock the full 2-hour hourly heatmap grid.</div>
-        <input type="range" min="20" max="60" step="5" value="${tm.tier2}"
-          style="width:100%;accent-color:var(--acc)" oninput="updateTimingPref('tier2', this.value, 'lblTmTier2', ' uploads')">
-      </div>
-
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">🛡️ Cell Confidence Floor (n)</div>
-          <span class="badge bdg-pr" id="lblTmMinN">${tm.minCellN} videos/cell</span>
-        </div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:8px">Cells with fewer videos are rendered hatched and excluded from winning Best Slot.</div>
-        <input type="range" min="2" max="6" step="1" value="${tm.minCellN}"
-          style="width:100%;accent-color:var(--acc)" oninput="updateTimingPref('minCellN', this.value, 'lblTmMinN', ' videos/cell')">
+        <details class="card" style="padding:14px 16px;background:var(--surface-2);border:1px solid var(--border)">
+          <summary style="cursor:pointer;font-size:13px;font-weight:600;color:var(--text-1);display:flex;align-items:center;justify-content:space-between">
+            <span>Discord / Slack Breakout Alerts (Optional)</span>
+            <span style="font-size:11.5px;color:var(--text-3)">${userPrefs.webhook?.enabled ? 'Active' : 'Off'}</span>
+          </summary>
+          <div style="margin-top:12px;display:flex;flex-direction:column;gap:10px">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);cursor:pointer">
+              <input type="checkbox" id="webhookEnabledInp" ${userPrefs.webhook?.enabled ? 'checked' : ''} onchange="toggleWebhookEnabled(this.checked)" style="accent-color:var(--accent)" />
+              <span>Enable webhook alerts when a tracked channel posts a viral breakout</span>
+            </label>
+            <input type="url" id="webhookUrlInp" value="${esc(userPrefs.webhook?.webhook_url || '')}" placeholder="https://discord.com/api/webhooks/..."
+              style="width:100%;padding:8px 11px;font-size:12.5px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);outline:none" />
+            <div style="display:flex;gap:8px;justify-content:flex-end">
+              <button type="button" class="btn btn-gh btn-sm" onclick="testOutlierWebhook()">Test Alert</button>
+              <button type="button" class="btn btn-acc btn-sm" onclick="saveOutlierWebhook()">Save Webhook</button>
+            </div>
+          </div>
+        </details>
       </div>`;
   } else if (settingsTab === 'data') {
     const storageKb = Math.round(JSON.stringify(localStorage).length / 1024);
     body.innerHTML = `
-      <div>
-        <div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px">Storage & Cache Inspector</div>
-        <div style="font-size:11px;color:var(--t2);line-height:1.45;margin-bottom:12px">
-          • <strong>Local Cache Size:</strong> ~${storageKb} KB<br>
-          • <strong>Tracked Channels:</strong> ${all.length} channels cached<br>
-          • <strong>Topic Index Size:</strong> ${_topicCache.topics.size} topics indexed
+      <div style="display:flex;flex-direction:column;gap:16px">
+        <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border)">
+          <div style="font-size:13.5px;font-weight:700;color:var(--text-1);margin-bottom:8px">Workspace Cache</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px">
+            <div style="padding:10px;border-radius:10px;background:var(--surface-1);border:1px solid var(--border)">
+              <div style="font-size:11px;color:var(--text-3)">Local Cache</div>
+              <div class="mono" style="font-size:14px;font-weight:700;color:var(--text-1)">${storageKb} KB</div>
+            </div>
+            <div style="padding:10px;border-radius:10px;background:var(--surface-1);border:1px solid var(--border)">
+              <div style="font-size:11px;color:var(--text-3)">Tracked Channels</div>
+              <div class="mono" style="font-size:14px;font-weight:700;color:var(--text-1)">${all.length}</div>
+            </div>
+            <div style="padding:10px;border-radius:10px;background:var(--surface-1);border:1px solid var(--border)">
+              <div style="font-size:11px;color:var(--text-3)">Ideas Indexed</div>
+              <div class="mono" style="font-size:14px;font-weight:700;color:var(--text-1)">${_topicCache.topics.size}</div>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-gh btn-sm" onclick="purgeTopicCache()">
+              <i data-lucide="rotate-ccw" style="width:13px;height:13px"></i> Rebuild Ideas Index
+            </button>
+            <button type="button" class="btn btn-gh btn-sm" onclick="purgeVideoEnrichCache()">
+              <i data-lucide="trash-2" style="width:13px;height:13px"></i> Clear Video Cache
+            </button>
+          </div>
         </div>
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-gh btn-sm" onclick="purgeTopicCache()"><span class="msi">delete_sweep</span> Purge Topic Index</button>
-          <button class="btn btn-gh btn-sm" onclick="purgeVideoEnrichCache()"><span class="msi">cached</span> Clear Video Cache</button>
-        </div>
-      </div>
 
-      <div style="padding-top:14px;border-top:1px solid var(--line-1)">
-        <div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:4px">Full Data Backup & Restore</div>
-        <div style="font-size:10.5px;color:var(--t3);margin-bottom:10px">Export or restore your tracked channels, pipeline cards, topic merges, and custom settings.</div>
-        <div style="display:flex;gap:10px;align-items:center">
-          <button class="btn btn-acc btn-sm" onclick="exportDataBackup()"><span class="msi">download</span> 📦 Export JSON Backup</button>
-          <label class="btn btn-gh btn-sm" style="cursor:pointer">
-            <span class="msi">upload</span> 📥 Restore JSON Backup
-            <input type="file" accept=".json" style="display:none" onchange="importDataBackup(event)">
-          </label>
+        <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border)">
+          <div style="font-size:13.5px;font-weight:700;color:var(--text-1);margin-bottom:4px">Backup &amp; Restore</div>
+          <div style="font-size:12px;color:var(--text-3);margin-bottom:12px">Download or restore your pipeline cards, topic merges, and workspace preferences as JSON.</div>
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <button type="button" class="btn btn-acc btn-sm" onclick="exportDataBackup()">
+              <i data-lucide="download" style="width:13px;height:13px"></i> Export Backup
+            </button>
+            <label class="btn btn-gh btn-sm" style="cursor:pointer">
+              <i data-lucide="upload" style="width:13px;height:13px"></i> Restore Backup
+              <input type="file" accept=".json" style="display:none" onchange="importDataBackup(event)" />
+            </label>
+          </div>
         </div>
-      </div>`;
-  } else if (settingsTab === 'theme') {
-    const themes = [
-      { key: 'cyan', name: 'Cyan (Default)', color: '#00e5ff' },
-      { key: 'emerald', name: 'Emerald', color: '#3ddc97' },
-      { key: 'gold', name: 'Gold', color: '#f5a623' },
-      { key: 'purple', name: 'Purple', color: '#a78bfa' },
-      { key: 'crimson', name: 'Crimson', color: '#ff4d4d' }
-    ];
-    body.innerHTML = `
-      <div>
-        <div style="font-size:12px;font-weight:700;color:var(--t1);margin-bottom:6px">Accent Color Palette</div>
-        <div style="display:flex;gap:10px;align-items:center;margin-bottom:16px">
-          ${themes.map(th => `
-            <div onclick="setThemeAccent('${th.key}', '${th.color}')"
-                 style="width:32px;height:32px;border-radius:50%;background:${th.color};cursor:pointer;border:2.5px solid ${userPrefs.accentColor === th.key ? '#fff' : 'transparent'};box-shadow:0 0 10px ${th.color}66"
-                 title="${th.name}"></div>`).join('')}
-        </div>
-      </div>
-
-      <div style="padding-top:14px;border-top:1px solid var(--line-1);display:flex;justify-content:space-between;align-items:center">
-        <div>
-          <div style="font-size:12px;font-weight:700;color:var(--t1)">Onboarding Tour</div>
-          <div style="font-size:10.5px;color:var(--t3)">Replay the 6-step guided walkthrough across the dashboard.</div>
-        </div>
-        <button class="btn btn-gh btn-sm" onclick="closeSettingsModal();startSpotlightTour()">Replay Tour 🚀</button>
       </div>`;
   }
+
+  if (window.lucide) window.lucide.createIcons();
 }
 
 function addCustomStopword() {
@@ -780,13 +799,8 @@ function setThemeAccent(key, hex) {
   toast(`Accent set to ${key.toUpperCase()}`, 's');
 }
 
-// Initialize theme on boot
-if (userPrefs?.accentColor) {
-  const themeMap = { cyan: '#00e5ff', emerald: '#3ddc97', gold: '#f5a623', purple: '#a78bfa', crimson: '#ff4d4d' };
-  if (themeMap[userPrefs.accentColor]) {
-    document.documentElement.style.setProperty('--acc', themeMap[userPrefs.accentColor]);
-  }
-}
+// Keep Studio Vermilion accent consistent across legacy preferences
+document.documentElement.style.removeProperty('--acc');
 
 
 

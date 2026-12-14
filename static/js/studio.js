@@ -4,7 +4,11 @@
 
 function savePipelineCards() {
   try { localStorage.setItem('yt_pipeline_cards', JSON.stringify(pipelineCards)); } catch { }
+  const tabCountEl = document.getElementById('studioPipelineTabCount');
+  if (tabCountEl) tabCountEl.textContent = pipelineCards.filter(c => c.stage !== 'published').length;
 }
+
+let _blueprintState = { topic: '', title: '', format: 'tutorial', loading: false, result: null };
 
 function renderStudio() {
   const el = document.getElementById('studioMain');
@@ -13,28 +17,31 @@ function renderStudio() {
   buildTopicCache();
 
   el.innerHTML = `
-    <div class="rev" style="max-width:1440px;margin:0 auto">
-      <!-- Studio Header -->
-      <div class="page-head">
-        <div class="page-head-text">
-          <h1 class="page-title">Creator Studio</h1>
-          <p class="page-sub">Turn competitive topic intelligence into high-performing video concepts</p>
+    <div style="max-width:1320px;margin:0 auto">
+      <section class="cinema-hero cinema-hero-compact">
+        <img class="cinema-hero-bg" src="static/img/studio-lens-bg.jpg" alt="" />
+        <div class="cinema-hero-content">
+          <div class="cinema-kicker"><span class="live-dot"></span> Packaging & Production</div>
+          <h1 class="cinema-title">Creator <span class="serif-em">Studio</span></h1>
+          <p class="cinema-sub scroll-fill-text">Sharpen your title before the 50-character mobile cutoff, generate complete video blueprints, and track every upload to publish.</p>
         </div>
-        <div class="page-head-actions">
-          <div class="vid-seg">
-            <button class="vid-seg-btn ${studioSubTab === 'lab' ? 'on' : ''}" onclick="setStudioSubTab('lab')">
-              <i data-lucide="flask-conical" style="width:13px;height:13px"></i> Title Lab & Ideas
+        <div class="cinema-hero-actions">
+          <div class="vid-seg" role="tablist" aria-label="Studio workspace tabs">
+            <button type="button" class="vid-seg-btn ${studioSubTab === 'lab' ? 'on' : ''}" data-studio-tab="lab" onclick="setStudioSubTab('lab')">
+              <i data-lucide="pen-tool" style="width:13px;height:13px"></i> Title Sculptor
             </button>
-            <button class="vid-seg-btn ${studioSubTab === 'pipeline' ? 'on' : ''}" onclick="setStudioSubTab('pipeline')">
-              <i data-lucide="kanban" style="width:13px;height:13px"></i> Content Pipeline (${pipelineCards.filter(c => c.stage !== 'published').length})
+            <button type="button" class="vid-seg-btn ${studioSubTab === 'blueprint' ? 'on' : ''}" data-studio-tab="blueprint" onclick="setStudioSubTab('blueprint')">
+              <i data-lucide="file-text" style="width:13px;height:13px"></i> Video Blueprint
+            </button>
+            <button type="button" class="vid-seg-btn ${studioSubTab === 'pipeline' ? 'on' : ''}" data-studio-tab="pipeline" onclick="setStudioSubTab('pipeline')">
+              <i data-lucide="kanban" style="width:13px;height:13px"></i> My Pipeline (<span id="studioPipelineTabCount">${pipelineCards.filter(c => c.stage !== 'published').length}</span>)
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Studio Subpanel Content -->
-      <div id="studioSubPanel">
-        ${studioSubTab === 'lab' ? renderStudioLabHtml() : renderStudioPipelineHtml()}
+      <div id="studioSubPanel" class="studio-panel-anim">
+        ${studioSubTab === 'blueprint' ? renderStudioBlueprintHtml() : studioSubTab === 'pipeline' ? renderStudioPipelineHtml() : renderStudioLabHtml()}
       </div>
     </div>`;
 
@@ -46,14 +53,28 @@ function renderStudio() {
 
 function setStudioSubTab(tab) {
   studioSubTab = tab;
+  document.querySelectorAll('#studioMain .vid-seg-btn').forEach(b => {
+    b.classList.toggle('on', b.dataset.studioTab === tab);
+  });
   const p = document.getElementById('studioSubPanel');
   if (p) {
-    p.innerHTML = tab === 'lab' ? renderStudioLabHtml() : renderStudioPipelineHtml();
+    p.classList.remove('studio-panel-anim');
+    void p.offsetWidth;
+    p.classList.add('studio-panel-anim');
+    p.innerHTML = tab === 'blueprint' ? renderStudioBlueprintHtml() : tab === 'pipeline' ? renderStudioPipelineHtml() : renderStudioLabHtml();
     if (window.lucide) window.lucide.createIcons();
     if (window.Reveal && typeof window.Reveal.init === 'function') {
       window.Reveal.init();
     }
   }
+}
+
+function openBlueprintWithTopic(topic, title = '') {
+  _blueprintState.topic = String(topic || '').trim();
+  _blueprintState.title = String(title || '').trim();
+  studioSubTab = 'blueprint';
+  if (typeof sp === 'function') sp('studio');
+  setTimeout(() => generateVideoBlueprint(), 80);
 }
 
 /* ── S1. Title Lab Scorer ─────────────────────────────────────────────────── */
@@ -205,34 +226,42 @@ function onTitleLabInput(val) {
   const meterHookEl = document.getElementById('tlMeterHook');
   const meterLenEl = document.getElementById('tlMeterLen');
   const meterStructEl = document.getElementById('tlMeterStruct');
+  const labelTopicEl = document.getElementById('tlLabelTopic');
+  const labelHookEl = document.getElementById('tlLabelHook');
+  const labelLenEl = document.getElementById('tlLabelLen');
+  const labelStructEl = document.getElementById('tlLabelStruct');
   const feedbackEl = document.getElementById('tlFeedback');
 
   if (scoreNumEl) scoreNumEl.textContent = res.score;
   if (scoreRatingEl) {
-    const ratingText = res.score >= 85 ? 'Elite' : res.score >= 70 ? 'Strong' : res.score >= 50 ? 'Fair' : 'Needs Work';
-    const ratingColor = res.score >= 70 ? 'var(--pos)' : res.score >= 50 ? 'var(--warn)' : 'var(--neg)';
-    scoreRatingEl.innerHTML = `<span style="color:${ratingColor};font-weight:500">${ratingText}</span>`;
+    const ratingText = res.score >= 85 ? 'Strong' : res.score >= 65 ? 'Good' : res.score >= 45 ? 'Fair' : 'Needs Work';
+    const ratingColor = res.score >= 65 ? 'var(--pos)' : res.score >= 45 ? 'var(--warn)' : 'var(--text-3)';
+    scoreRatingEl.textContent = ratingText;
+    scoreRatingEl.style.color = ratingColor;
   }
   if (lenCountEl) lenCountEl.textContent = `${res.len} / 60 chars`;
   if (lenFillEl) {
     const pct = Math.min(100, Math.round((res.len / 80) * 100));
     lenFillEl.style.width = pct + '%';
-    lenFillEl.style.background = (res.len >= 40 && res.len <= 60) ? 'var(--pos)' : (res.len >= 30 && res.len <= 70) ? 'var(--warn)' : 'var(--neg)';
+    lenFillEl.style.background = (res.len >= 40 && res.len <= 60) ? 'var(--pos)' : (res.len >= 30 && res.len <= 70) ? 'var(--warn)' : 'var(--accent)';
   }
   if (meterTopicEl) meterTopicEl.style.width = Math.round((res.topicScore / 35) * 100) + '%';
   if (meterHookEl) meterHookEl.style.width = Math.round((res.hookScore / 25) * 100) + '%';
   if (meterLenEl) meterLenEl.style.width = Math.round((res.lenScore / 25) * 100) + '%';
   if (meterStructEl) meterStructEl.style.width = Math.round((res.structScore / 15) * 100) + '%';
+  if (labelLenEl) labelLenEl.textContent = `Length (${res.lenScore}/25)`;
+  if (labelTopicEl) labelTopicEl.textContent = `Niche Fit (${res.topicScore}/35)`;
+  if (labelHookEl) labelHookEl.textContent = `Curiosity Hook (${res.hookScore}/25)`;
+  if (labelStructEl) labelStructEl.textContent = `Clarity (${res.structScore}/15)`;
   if (feedbackEl) feedbackEl.textContent = res.lenFeedback;
 
-  // Real-time Mobile Feed Simulator updates (Phase 2)
+  // Real-time Mobile Feed Simulator updates
   const mobileThumbTextEl = document.getElementById('ytMobileThumbText');
   const mobileTitlePrevEl = document.getElementById('ytMobileTitlePreview');
   const mobileHookDiagEl = document.getElementById('ytMobileHookDiag');
-  const mobileHookDiagTextEl = document.getElementById('ytMobileHookDiagText');
 
   if (mobileThumbTextEl) {
-    const topTok = res.matchedTopics[0]?.topic || (res.words > 0 ? val.split(/\s+/)[0] : 'CONCEPT');
+    const topTok = res.matchedTopics[0]?.topic || (res.wordCount > 0 ? val.trim().split(/\s+/)[0] : 'YOUR CONCEPT');
     mobileThumbTextEl.textContent = topTok.toUpperCase();
   }
 
@@ -241,16 +270,16 @@ function onTitleLabInput(val) {
       <span class="yt-mobile-title-visible">${esc(res.visibleTitle || 'Draft Video Title')}</span>${res.hasTruncation ? `<span class="yt-mobile-title-fold-marker">✂️ fold</span><span class="yt-mobile-title-truncated">${esc(res.truncatedTitle)}</span>` : ''}`;
   }
 
-  if (mobileHookDiagEl && mobileHookDiagTextEl) {
+  if (mobileHookDiagEl) {
     const isPass = !res.hasTruncation || res.isHookBeforeFold;
     mobileHookDiagEl.className = `yt-mobile-hook-diag ${isPass ? 'pass' : 'warn'}`;
     const iconName = isPass ? 'check-circle-2' : 'alert-triangle';
     const msg = !res.hasTruncation
-      ? '✅ Full title is 100% visible on mobile feeds without truncation.'
+      ? 'Full title is visible on mobile feeds without truncation.'
       : res.isHookBeforeFold
-        ? '✅ Primary curiosity hook is front-loaded before the 50-character mobile fold.'
-        : '⚠️ Primary hook occurs after character 50 — mobile viewers will see truncation before the payoff.';
-    mobileHookDiagEl.innerHTML = `<i data-lucide="${iconName}" style="width:14px;height:14px;flex-shrink:0"></i><span>${msg}</span>`;
+        ? 'Your main hook lands before the 50-character mobile cutoff.'
+        : 'Your main hook appears after character 50 — consider front-loading it.';
+    mobileHookDiagEl.innerHTML = `<i data-lucide="${iconName}" style="width:14px;height:14px;flex-shrink:0"></i><span id="ytMobileHookDiagText">${msg}</span>`;
     if (window.lucide) window.lucide.createIcons();
   }
 
@@ -304,100 +333,83 @@ function sendTitleLabToPipeline() {
 function generateStudioIdeas() {
   const primary = all.find(c => c.is_primary) || all[0];
   const { moats, gaps } = computeTopicGaps(primary?.id);
-  const hotTopics = [..._topicCache.topics.values()].sort((a, b) => (b.hotScore || 0) - (a.hotScore || 0)).slice(0, 8);
+  const validName = s => s && s.length >= 3 && !/^\d+$/.test(s);
+  const cleanGaps = gaps.filter(g => validName(g.topic));
+  const cleanMoats = moats.filter(m => validName(m.topic));
+  const hotTopics = [..._topicCache.topics.values()]
+    .filter(t => validName(t.topic))
+    .sort((a, b) => (b.blueOceanScore || 0) - (a.blueOceanScore || 0) || (b.hotScore || 0) - (a.hotScore || 0))
+    .slice(0, 8);
 
   const ideas = [];
 
-  // Formula 1: Moat Convergence {moat} x {hot}
-  if (moats.length && hotTopics.length) {
-    const m = moats[0].topic;
-    const h = hotTopics.find(t => t.topic !== m) || hotTopics[0];
+  if (cleanGaps.length) {
+    const g = cleanGaps[0].topic;
+    ideas.push({
+      id: 'idea-gap-att',
+      type: 'gap_attack',
+      formula: 'Untapped Angle',
+      tag: 'Not on your channel yet',
+      title: `${capWords(g)}: Common Mistakes & How to Fix Them`,
+      topic: g,
+      reason: `Tracked creators average ${fmtN(cleanGaps[0].fieldAvg)} views on "${g}" while you haven't covered it yet.`
+    });
+  }
+
+  if (cleanMoats.length && hotTopics.length) {
+    const m = cleanMoats[0].topic;
+    const h = hotTopics.find(t => t.topic !== m);
     if (h) {
       ideas.push({
         id: 'idea-moat-conv',
         type: 'moat_conv',
-        formula: 'Moat Convergence',
-        tag: 'Defensive Winner',
-        title: `${capWords(m)} vs ${capWords(h.topic)}: The Engineering Battle Nobody Understood`,
+        formula: 'Crossover Comparison',
+        tag: 'Builds on your strengths',
+        title: `${capWords(m)} vs ${capWords(h.topic)}: Which Workflow Actually Fits?`,
         topic: m,
-        score: 96,
-        reason: `Combines your #1 moat topic '${m}' with surging field topic '${h.topic}' (${(h.momentum || 1).toFixed(1)}× momentum)`
+        reason: `Pairs one of your strongest topics ("${m}") with active niche interest in "${h.topic}".`
       });
     }
   }
 
-  // Formula 2: Gap Attack {gap}
-  if (gaps.length) {
-    const g = gaps[0].topic;
-    ideas.push({
-      id: 'idea-gap-att',
-      type: 'gap_attack',
-      formula: 'Gap Attack',
-      tag: 'Untapped Traffic',
-      title: `${capWords(g)} Explained: The Mistakes Every Beginner Makes`,
-      topic: g,
-      score: 93,
-      reason: `You have 0 videos on '${g}' while rivals average high views per video`
-    });
-    if (gaps.length > 1) {
-      const g2 = gaps[1].topic;
-      ideas.push({
-        id: 'idea-gap-att-2',
-        type: 'gap_attack',
-        formula: 'Gap Attack',
-        tag: 'Untapped Traffic',
-        title: `Why ${capWords(g2)} Is About to Change Everything in 2026`,
-        topic: g2,
-        score: 91,
-        reason: `Untapped gap with field momentum surging`
-      });
-    }
-  }
-
-  // Formula 3: Franchise Follow-Up -> Sequel
   const primaryEnrich = _enrichCache[primary?.id] || {};
-  const myTop = primaryEnrich.vids ? [...primaryEnrich.vids].sort((a, b) => (parseInt(b.view_count ?? b.views_raw ?? 0)) - (parseInt(a.view_count ?? a.views_raw ?? 0)))[0] : null;
+  const myTop = primaryEnrich.vids ? [...primaryEnrich.vids].sort((a, b) => (parseInt(b.view_count ?? b.views_raw ?? 0) || 0) - (parseInt(a.view_count ?? a.views_raw ?? 0) || 0))[0] : null;
   if (myTop) {
-    const myTok = topicTokens(myTop.title)[0] || 'Design';
+    const myTok = (topicTokens(myTop.title || '').find(validName)) || 'Workflow';
     ideas.push({
       id: 'idea-franchise',
       type: 'franchise',
-      formula: 'Sequel',
-      tag: 'Proven Winner',
-      title: `Part 2: Why ${capWords(myTok)} Really Matters (1 Year Later)`,
+      formula: 'Follow-Up',
+      tag: 'Proven with your audience',
+      title: `Going Deeper on ${capWords(myTok)}: Practical Walkthrough`,
       topic: myTok,
-      score: 89,
-      reason: `Direct sequel to your best-performing video (${Format.count(parseInt(myTop.view_count ?? myTop.views_raw ?? 0))} views)`
+      reason: `Follows up on your highest-viewed recent video (${fmtN(myTop.view_count ?? myTop.views_raw)} views).`
     });
   }
 
-  // Formula 4: Contrarian Angle
-  if (hotTopics.length >= 2) {
-    const ht = hotTopics[1].topic;
+  if (hotTopics.length >= 1) {
+    const ht = hotTopics[0].topic;
     ideas.push({
       id: 'idea-contrarian',
       type: 'contrarian',
-      formula: 'Contrarian Take',
-      tag: 'High CTR Hook',
-      title: `The Hard Truth About ${capWords(ht)}: Stop Doing This`,
+      formula: 'Myth vs Reality',
+      tag: 'Strong curiosity hook',
+      title: `What Most Creators Get Wrong About ${capWords(ht)}`,
       topic: ht,
-      score: 88,
-      reason: `Challenges conventional field assumptions on a trending topic`
+      reason: `Reframes "${ht}" around a specific lesson viewers rarely hear.`
     });
   }
 
-  // Formula 5: Masterclass -> Complete Guide
-  if (moats.length > 1) {
-    const m2 = moats[1].topic;
+  if (cleanGaps.length > 1) {
+    const g2 = cleanGaps[1].topic;
     ideas.push({
       id: 'idea-mastery',
       type: 'mastery',
-      formula: 'Complete Guide',
-      tag: 'Evergreen Pillar',
-      title: `From Zero to Master: The Complete ${capWords(m2)} Guide`,
-      topic: m2,
-      score: 87,
-      reason: `Deep-dive pillar video anchoring your moat dominance`
+      formula: 'Step-by-Step Guide',
+      tag: 'Evergreen search potential',
+      title: `A Practical Guide to ${capWords(g2)} (Step by Step)`,
+      topic: g2,
+      reason: `Clear evergreen framing for an uncovered topic in your niche.`
     });
   }
 
@@ -567,7 +579,7 @@ function renderAiSynthesizerModal() {
       <!-- Modal Header -->
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;border-bottom:1px solid var(--border);padding-bottom:14px">
         <div style="display:flex;align-items:center;gap:10px">
-          <div style="width:32px;height:32px;border-radius:var(--r-sm);background:rgba(102,114,245,0.12);color:var(--accent);display:flex;align-items:center;justify-content:center">
+          <div style="width:32px;height:32px;border-radius:var(--r-sm);background:var(--accent-soft);color:var(--accent);border:1px solid rgba(255,59,48,0.28);display:flex;align-items:center;justify-content:center">
             <i data-lucide="sparkles" style="width:18px;height:18px"></i>
           </div>
           <div>
@@ -711,7 +723,7 @@ function renderAiSynthResultsBodyHtml() {
           <div class="card" style="padding:16px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-md);display:flex;flex-direction:column;gap:12px">
             <!-- Top Bar: Archetype and Score -->
             <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-              <span class="badge" style="background:rgba(102,114,245,0.12);color:var(--accent);border:1px solid rgba(102,114,245,0.25);font-size:11px;font-weight:500;display:flex;align-items:center;gap:4px" data-tip="${archKey}">
+              <span class="badge" style="background:var(--accent-soft);color:var(--accent);border:1px solid rgba(255,59,48,0.28);font-size:11px;font-weight:500;display:flex;align-items:center;gap:4px" data-tip="${archKey}">
                 <i data-lucide="sparkles" style="width:12px;height:12px"></i> ${esc(item.archetype_label || item.archetype)}
               </span>
               <div style="display:flex;align-items:center;gap:8px">
@@ -771,227 +783,420 @@ function renderStudioLabHtml() {
   const res = scoreTitle(titleLabDraft);
   const ideas = generateStudioIdeas();
   const filteredIdeas = pipelineIdeaFilter === 'all' ? ideas : ideas.filter(i => i.type === pipelineIdeaFilter);
+  const primary = all.find(c => c.is_primary) || all[0];
 
-  const ratingText = res.score >= 85 ? 'Elite' : res.score >= 70 ? 'Strong' : res.score >= 50 ? 'Fair' : 'Needs Work';
-  const ratingColor = res.score >= 70 ? 'var(--pos)' : res.score >= 50 ? 'var(--warn)' : 'var(--neg)';
+  const ratingText = res.score >= 85 ? 'Strong' : res.score >= 65 ? 'Good' : res.score >= 45 ? 'Fair' : 'Needs Work';
+  const ratingColor = res.score >= 65 ? 'var(--pos)' : res.score >= 45 ? 'var(--warn)' : 'var(--text-3)';
 
   return `
-    <div style="display:grid;grid-template-columns:1fr;gap:20px">
-      <!-- Title Lab Card -->
-      <div class="card reveal" style="--i: 0;padding:22px;background:var(--surface-1);border:1px solid var(--border)">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:12px">
-          <div>
-            <div style="font-size:15px;font-weight:600;color:var(--text-1);display:flex;align-items:center;gap:8px" data-tip="title_score">
-              <i data-lucide="flask-conical" style="width:16px;height:16px;color:var(--accent)"></i>
-              <span>Title Lab Real-Time Scorer</span>
+    <div style="display:flex;flex-direction:column;gap:22px">
+      <div class="studio-sculptor-grid">
+        <!-- Left: Tactile Title Sculptor -->
+        <div class="card spot-card reveal-card" style="--i: 0;padding:22px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px;flex-wrap:wrap">
+            <div>
+              <div style="font-size:15px;font-weight:700;color:var(--text-1)">Title Sculptor</div>
+              <div style="font-size:12px;color:var(--text-3);margin-top:2px">Check readability, niche keyword match, and 50-character mobile fit.</div>
             </div>
-            <div style="font-size:12px;color:var(--text-3);margin-top:2px">Algorithmic scoring based on keyword demand, search hooks, and title length.</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:12px">
-            <div style="display:flex;align-items:baseline;gap:6px" data-tip="title_score">
-              <div style="font-size:26px;font-weight:700;color:var(--text-1);font-variant-numeric:tabular-nums" id="tlScoreNum">${res.score}</div>
-              <span style="font-size:13px;color:var(--text-3)">/100</span>
-              <span id="tlScoreRating" style="margin-left:4px"><span style="color:${ratingColor};font-weight:500">${ratingText}</span></span>
+            <div style="display:flex;align-items:baseline;gap:6px">
+              <span class="mono" style="font-size:26px;font-weight:700;color:var(--text-1)" id="tlScoreNum">${res.score}</span>
+              <span class="mono" style="font-size:12px;color:var(--text-3)">/100</span>
+              <span id="tlScoreRating" style="font-size:12px;font-weight:600;margin-left:4px;color:${ratingColor}">${ratingText}</span>
             </div>
           </div>
-        </div>
 
-        <!-- Input Box -->
-        <div style="margin-bottom:12px">
-          <input type="text" id="titleLabInput" value="${esc(titleLabDraft)}"
-            style="width:100%;padding:10px 14px;font-size:14px;font-weight:500;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);outline:none"
-            placeholder="Type your draft video title here…"
+          <input type="text" id="titleLabInput" class="studio-title-input" value="${esc(titleLabDraft)}"
+            placeholder="Type your video title draft (e.g. Why Most SolidWorks Assemblies Break)…"
             oninput="onTitleLabInput(this.value)" />
-        </div>
 
-        <!-- Character Meter & Feedback -->
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;color:var(--text-3)" data-tip="title_length">
-          <span id="tlFeedback">${res.lenFeedback}</span>
-          <span id="tlLenCount" class="num">${res.len} / 60 chars</span>
-        </div>
-        <div style="width:100%;height:4px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-bottom:16px" data-tip="title_length">
-          <div id="tlLenFill" style="height:100%;width:${Math.min(100, Math.round((res.len / 80) * 100))}%;background:${res.len >= 40 && res.len <= 60 ? 'var(--pos)' : res.len >= 30 && res.len <= 70 ? 'var(--warn)' : 'var(--neg)'};transition:width .2s"></div>
-        </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 6px;font-size:12px;color:var(--text-3)">
+            <span id="tlFeedback">${res.lenFeedback}</span>
+            <span id="tlLenCount" class="mono">${res.len} / 60 chars</span>
+          </div>
+          <div style="width:100%;height:4px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-bottom:16px">
+            <div id="tlLenFill" style="height:100%;width:${Math.min(100, Math.round((res.len / 80) * 100))}%;background:${res.len >= 40 && res.len <= 60 ? 'var(--pos)' : res.len >= 30 && res.len <= 70 ? 'var(--warn)' : 'var(--accent)'};transition:width .2s"></div>
+          </div>
 
-        <!-- 4 Factor Grid -->
-        <div class="tl-factors-grid">
-          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px;cursor:pointer" data-tip="title_length">
-            <div style="font-size:11px;font-weight:500;color:var(--text-3);margin-bottom:4px">
-              Length (${res.lenScore}/25)
+          <!-- 4 Clean Checklist Bars -->
+          <div class="tl-factors-grid" style="margin-bottom:16px">
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+              <div id="tlLabelLen" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Length (${res.lenScore}/25)</div>
+              <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterLen" style="height:100%;width:${Math.round((res.lenScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-            <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-top:6px">
-              <div id="tlMeterLen" style="height:100%;width:${Math.round((res.lenScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div>
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+              <div id="tlLabelTopic" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Niche Fit (${res.topicScore}/35)</div>
+              <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterTopic" style="height:100%;width:${Math.round((res.topicScore / 35) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-          </div>
-          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px;cursor:pointer" data-tip="topic_match">
-            <div style="font-size:11px;font-weight:500;color:var(--text-3);margin-bottom:4px">
-              Topic Match (${res.topicScore}/35)
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+              <div id="tlLabelHook" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Curiosity Hook (${res.hookScore}/25)</div>
+              <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterHook" style="height:100%;width:${Math.round((res.hookScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
-            <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-top:6px">
-              <div id="tlMeterTopic" style="height:100%;width:${Math.round((res.topicScore / 35) * 100)}%;background:var(--accent);transition:width .2s"></div>
-            </div>
-          </div>
-          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px;cursor:pointer" data-tip="hook_format">
-            <div style="font-size:11px;font-weight:500;color:var(--text-3);margin-bottom:4px">
-              Hook & Format (${res.hookScore}/25)
-            </div>
-            <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-top:6px">
-              <div id="tlMeterHook" style="height:100%;width:${Math.round((res.hookScore / 25) * 100)}%;background:var(--accent);transition:width .2s"></div>
+            <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:10px">
+              <div id="tlLabelStruct" style="font-size:11px;color:var(--text-3);margin-bottom:6px">Clarity (${res.structScore}/15)</div>
+              <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden"><div id="tlMeterStruct" style="height:100%;width:${Math.round((res.structScore / 15) * 100)}%;background:var(--accent);transition:width .2s"></div></div>
             </div>
           </div>
-          <div style="background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);padding:10px;cursor:pointer" data-tip="structure_score">
-            <div style="font-size:11px;font-weight:500;color:var(--text-3);margin-bottom:4px">
-              Structure (${res.structScore}/15)
-            </div>
-            <div style="width:100%;height:3px;background:var(--surface-3);border-radius:2px;overflow:hidden;margin-top:6px">
-              <div id="tlMeterStruct" style="height:100%;width:${Math.round((res.structScore / 15) * 100)}%;background:var(--accent);transition:width .2s"></div>
-            </div>
-          </div>
-        </div>
 
-        <!-- Missing High-Momentum Tokens -->
-        <div style="margin-bottom:16px">
-          <div style="font-size:11.5px;color:var(--text-3);margin-bottom:8px" data-tip="topic_tokens">
-            Trending topic tokens in niche (click to append):
+          <div style="margin-bottom:16px">
+            <div style="font-size:11.5px;color:var(--text-3);margin-bottom:8px">Add proven niche keywords:</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${res.missingHotTokens.length ? res.missingHotTokens.map(tok => `
+                <button type="button" class="btn btn-gh btn-sm" style="padding:4px 9px;font-size:11.5px" onclick="appendTokenToTitle('${esc(tok.topic)}')">
+                  + ${esc(tok.topic)}
+                </button>`).join('') : '<span style="font-size:12px;color:var(--text-3)">Track competitor videos in Competitors to see niche keywords here.</span>'}
+            </div>
           </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap">
-            ${res.missingHotTokens.length ? res.missingHotTokens.map(tok => `
-              <button class="btn btn-gh btn-sm" style="padding:3px 8px;font-size:11px" onclick="appendTokenToTitle('${esc(tok.topic)}')" data-tip="topic_tokens">
-                + ${esc(tok.topic)}
-              </button>`).join('') : '<span style="font-size:11.5px;color:var(--text-3)">All key trending niche topics covered.</span>'}
+
+          <div style="display:flex;gap:8px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap">
+            <button type="button" class="btn btn-acc btn-sm" onclick="sendTitleLabToPipeline()">
+              <i data-lucide="plus" style="width:13px;height:13px"></i> Save to Pipeline
+            </button>
+            <button type="button" class="btn btn-gh btn-sm" onclick="openBlueprintWithTopic('', titleLabDraft)">
+              <i data-lucide="file-text" style="width:13px;height:13px"></i> Build Blueprint →
+            </button>
+            <button type="button" class="btn btn-gh btn-sm" onclick="openAiTitleSynthesizer('', titleLabDraft)">
+              <i data-lucide="sparkles" style="width:13px;height:13px"></i> AI Title Ideas
+            </button>
+            <button type="button" class="btn btn-gh btn-sm" onclick="copyTitleLabText()">
+              <i data-lucide="copy" style="width:13px;height:13px"></i> Copy Title
+            </button>
           </div>
         </div>
 
-        <!-- YouTube Mobile Feed & Title Fold Simulator (Phase 2) -->
-        <div class="yt-mobile-sim-wrap" data-tip="mobile_packaging">
-          <div class="yt-mobile-sim-header">
+        <!-- Right: Live YouTube Feed Preview -->
+        <div class="card spot-card reveal-card" style="--i: 1;padding:22px">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
             <div style="display:flex;align-items:center;gap:8px">
               <i data-lucide="smartphone" style="width:15px;height:15px;color:var(--accent)"></i>
-              <span style="font-size:13px;font-weight:600;color:var(--text-1)">YouTube Mobile Feed Preview</span>
-              <span class="badge" style="background:rgba(102,114,245,0.12);color:var(--accent);font-size:10px;font-weight:500">70%+ Mobile Traffic</span>
+              <span style="font-size:14px;font-weight:700;color:var(--text-1)">YouTube Mobile Feed Preview</span>
             </div>
-            <span style="font-size:11.5px;color:var(--text-3)">50-char fold boundary</span>
+            <span class="mono" style="font-size:11px;color:var(--text-3)">50-char fold</span>
           </div>
 
-          <div class="yt-mobile-feed-card">
-            <!-- 120px Thumbnail Concept Mockup -->
-            <div class="yt-mobile-thumb-preview" id="ytMobileThumbBox">
-              <i data-lucide="play" style="width:16px;height:16px;color:var(--accent);margin-bottom:2px"></i>
-              <div class="yt-mobile-thumb-overlay-text" id="ytMobileThumbText">${esc((res.matchedTopics[0]?.topic || (res.words > 0 ? titleLabDraft.split(/\s+/)[0] : 'CONCEPT')).toUpperCase())}</div>
-              <span class="yt-mobile-thumb-duration">12:45</span>
+          <div style="background:#0c0c0f;border:1px solid var(--border);border-radius:14px;overflow:hidden;margin-bottom:14px">
+            <div style="aspect-ratio:16/9;background:radial-gradient(circle at 70% 30%, rgba(255,59,48,0.22), #121216 65%);position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;text-align:center">
+              <div class="yt-mobile-thumb-overlay-text" id="ytMobileThumbText" style="font-size:16px;font-weight:800;letter-spacing:0.04em;color:#fff">${esc((res.matchedTopics[0]?.topic || (res.wordCount > 0 ? titleLabDraft.trim().split(/\s+/)[0] : 'YOUR CONCEPT')).toUpperCase())}</div>
+              <span class="vid-dur-pill">12:45</span>
             </div>
-
-            <!-- Feed Title & Fold Cutoff Preview -->
-            <div class="yt-mobile-feed-info">
-              <div class="yt-mobile-title-preview" id="ytMobileTitlePreview">
-                <span class="yt-mobile-title-visible">${esc(res.visibleTitle || 'Draft Video Title')}</span>${res.hasTruncation ? `<span class="yt-mobile-title-fold-marker">✂️ fold</span><span class="yt-mobile-title-truncated">${esc(res.truncatedTitle)}</span>` : ''}
-              </div>
-              <div class="yt-mobile-meta-row">
-                <div class="yt-mobile-avatar">${(all.find(c => c.is_primary)?.name || 'Y')[0]}</div>
-                <span>${esc(all.find(c => c.is_primary)?.name || 'Your Channel')}</span>
-                <span>•</span>
-                <span>14K views</span>
-                <span>•</span>
-                <span>2 hours ago</span>
+            <div style="padding:14px;display:flex;gap:12px;align-items:flex-start">
+              ${primary?.logo_url
+                ? `<img src="${esc(proxyImg(primary.logo_url))}" style="width:34px;height:34px;border-radius:50%;object-fit:cover;flex-shrink:0" alt="">`
+                : `<div class="yt-mobile-avatar" style="width:34px;height:34px;font-size:13px">${(primary?.name || 'Y')[0]}</div>`}
+              <div style="min-width:0;flex:1">
+                <div class="yt-mobile-title-preview" id="ytMobileTitlePreview" style="font-size:14px;line-height:1.35;color:var(--text-1);font-weight:600">
+                  <span class="yt-mobile-title-visible">${esc(res.visibleTitle || 'Draft Video Title')}</span>${res.hasTruncation ? `<span class="yt-mobile-title-fold-marker">✂️ fold</span><span class="yt-mobile-title-truncated">${esc(res.truncatedTitle)}</span>` : ''}
+                </div>
+                <div style="font-size:11.5px;color:var(--text-3);margin-top:4px">
+                  ${esc(primary?.name || 'Your Channel')} · Preview
+                </div>
               </div>
             </div>
           </div>
 
-          <!-- Real-Time Hook Fold Diagnostic -->
           <div id="ytMobileHookDiag" class="yt-mobile-hook-diag ${(!res.hasTruncation || res.isHookBeforeFold) ? 'pass' : 'warn'}">
             <i data-lucide="${(!res.hasTruncation || res.isHookBeforeFold) ? 'check-circle-2' : 'alert-triangle'}" style="width:14px;height:14px;flex-shrink:0"></i>
             <span id="ytMobileHookDiagText">
               ${!res.hasTruncation
-                ? '✅ Full title is 100% visible on mobile feeds without truncation.'
+                ? 'Full title is visible on mobile feeds without truncation.'
                 : res.isHookBeforeFold
-                  ? '✅ Primary curiosity hook is front-loaded before the 50-character mobile fold.'
-                  : '⚠️ Primary hook occurs after character 50 — mobile viewers will see truncation before the payoff.'}
+                  ? 'Your main hook lands before the 50-character mobile cutoff.'
+                  : 'Your main hook appears after character 50 — consider front-loading it.'}
             </span>
           </div>
         </div>
+      </div>
 
-        <!-- Actions -->
-        <div style="display:flex;gap:8px;padding-top:14px;border-top:1px solid var(--border);flex-wrap:wrap;margin-top:14px">
-          <button class="btn btn-acc btn-sm" onclick="sendTitleLabToPipeline()">
-            <i data-lucide="plus" style="width:13px;height:13px"></i> Send to Pipeline
-          </button>
-          <button class="btn btn-gh btn-sm" onclick="openAiTitleSynthesizer('', titleLabDraft)" data-tip="ai_synthesizer">
-            <i data-lucide="sparkles" style="width:13px;height:13px"></i> AI Synthesizer
-          </button>
-          <button class="btn btn-gh btn-sm" onclick="copyTitleLabText()">
-            <i data-lucide="copy" style="width:13px;height:13px"></i> Copy Title
-          </button>
+      <!-- Smart Concept Starters -->
+      <div class="section-head" style="margin-top:10px;margin-bottom:0">
+        <div>
+          <h2 class="section-title scroll-text">Concept <span class="serif-em">Starters</span></h2>
+          <p class="section-sub scroll-fill-text">Title angles built from your tracked niche topics and channel strengths.</p>
         </div>
       </div>
 
-      <!-- Algorithmic Idea Generator Card -->
-      <div class="card reveal" style="--i: 1;padding:22px;background:var(--surface-1);border:1px solid var(--border)">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px">
-          <div>
-            <div style="font-size:15px;font-weight:600;color:var(--text-1);display:flex;align-items:center;gap:8px" data-tip="concept_match">
-              <i data-lucide="lightbulb" style="width:16px;height:16px;color:var(--accent)"></i>
-              <span>Algorithmic Concept Generator</span>
+      <div class="ideas-grid">
+        ${filteredIdeas.length ? filteredIdeas.map((idea, idx) => `
+          <article class="card spot-card reveal-card" style="--i: ${idx};padding:18px;display:flex;flex-direction:column;justify-content:space-between;gap:14px">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
+                <span class="idea-badge proven">${esc(idea.formula)}</span>
+                <span style="font-size:11px;color:var(--text-3)">${esc(idea.tag)}</span>
+              </div>
+              <div style="font-size:15px;font-weight:600;color:var(--text-1);line-height:1.4;margin-bottom:8px">${esc(idea.title)}</div>
+              <div style="font-size:12.5px;color:var(--text-2);line-height:1.5">${esc(idea.reason)}</div>
             </div>
-            <div style="font-size:12px;color:var(--text-3);margin-top:2px">Formulas synthesizing your moats, untapped field gaps, and trending velocity spikes.</div>
+            <div style="display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--border)">
+              <button type="button" class="btn btn-acc btn-sm" style="flex:1" onclick="sendIdeaToPipeline('${esc(idea.title)}', '${esc(idea.topic)}', 85)">
+                <i data-lucide="plus" style="width:12px;height:12px"></i> Save to Pipeline
+              </button>
+              <button type="button" class="btn btn-gh btn-sm" onclick="useIdeaInTitleLab('${esc(idea.title)}')">
+                Edit in Sculptor
+              </button>
+            </div>
+          </article>`).join('') : `
+          <div class="card" style="padding:24px;color:var(--text-3);font-size:13px;grid-column:1/-1">
+            Add or refresh competitors to unlock personalized concept starters.
+          </div>`}
+      </div>
+    </div>`;
+}
+
+/* ── S2b. Video Blueprint Generator (New-Creator Co-Pilot) ──────────────── */
+function setBlueprintFormat(fmt) {
+  _blueprintState.format = fmt;
+  const p = document.getElementById('studioSubPanel');
+  if (p && studioSubTab === 'blueprint') {
+    p.innerHTML = renderStudioBlueprintHtml();
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+async function generateVideoBlueprint() {
+  const inp = document.getElementById('bpTopicInput');
+  if (inp) _blueprintState.topic = inp.value.trim();
+  const seedTopic = _blueprintState.topic || _blueprintState.title || ([..._topicCache.topics.values()][0]?.topic || '');
+  if (!seedTopic) {
+    toast('Type a video topic or idea first', 'e');
+    inp?.focus();
+    return;
+  }
+  _blueprintState.topic = seedTopic;
+  _blueprintState.loading = true;
+  const p = document.getElementById('studioSubPanel');
+  if (p && studioSubTab === 'blueprint') {
+    p.innerHTML = renderStudioBlueprintHtml();
+    if (window.lucide) window.lucide.createIcons();
+  }
+
+  try {
+    const primary = all.find(c => c.is_primary) || all[0];
+    const exTitles = [];
+    for (const t of _topicCache.topics.values()) {
+      if (t.topic.toLowerCase().includes(seedTopic.toLowerCase()) && t.examples?.length) {
+        t.examples.slice(0, 3).forEach(ex => exTitles.push(ex.title));
+        break;
+      }
+    }
+    const res = await requestVideoBlueprint({
+      topic: seedTopic,
+      title: _blueprintState.title || '',
+      format: _blueprintState.format,
+      channel_name: primary?.name || '',
+      niche_examples: exTitles
+    });
+    _blueprintState.result = res;
+  } catch (err) {
+    toast('Could not generate blueprint', 'e');
+  } finally {
+    _blueprintState.loading = false;
+    const panel = document.getElementById('studioSubPanel');
+    if (panel && studioSubTab === 'blueprint') {
+      panel.innerHTML = renderStudioBlueprintHtml();
+      if (window.lucide) window.lucide.createIcons();
+      if (window.Reveal && typeof window.Reveal.init === 'function') window.Reveal.init();
+    }
+  }
+}
+
+function useBlueprintTitle(idx) {
+  const t = _blueprintState.result?.titles?.[idx];
+  if (!t) return;
+  titleLabDraft = t;
+  studioSubTab = 'lab';
+  renderStudio();
+  toast('Loaded title into Title Sculptor', 's');
+}
+
+function saveBlueprintToPipeline() {
+  const r = _blueprintState.result;
+  if (!r) return;
+  const title = r.titles?.[0] || r.topic || _blueprintState.topic;
+  const notes = `Hook: ${r.hook_script || ''}`;
+  createPipelineCard({ title, topic: r.topic || _blueprintState.topic, stage: 'idea', score: 90, notes });
+  toast('Blueprint saved to My Pipeline!', 's');
+}
+
+function copyBlueprintFullBrief() {
+  const r = _blueprintState.result;
+  if (!r) return;
+  const text = [
+    `VIDEO BLUEPRINT: ${r.topic} (${r.format})`,
+    '',
+    'TITLE OPTIONS:',
+    ...(r.titles || []).map((t, i) => `${i + 1}. ${t}`),
+    '',
+    'FIRST 15-SECOND HOOK:',
+    r.hook_script || '',
+    '',
+    'THUMBNAIL BRIEF:',
+    `- Scene: ${r.thumbnail_brief?.visual_scene || ''}`,
+    `- Text Overlay: ${r.thumbnail_brief?.overlay_text || ''}`,
+    `- Contrast: ${r.thumbnail_brief?.color_contrast || ''}`,
+    '',
+    'RETENTION OUTLINE:',
+    ...(r.outline || []).map(o => `[${o.timestamp}] ${o.beat} — ${o.notes}`),
+    '',
+    'SEO PACK:',
+    r.seo_pack?.description_opener || '',
+    `Tags: ${(r.seo_pack?.tags || []).join(', ')}`
+  ].join('\n');
+  navigator.clipboard?.writeText(text);
+  toast('Full blueprint copied to clipboard!', 's');
+}
+
+function renderStudioBlueprintHtml() {
+  const aiReady = Boolean(window._aiStatus?.configured);
+  const r = _blueprintState.result;
+  const formats = [
+    { id: 'tutorial', label: 'Long-Form Tutorial', icon: 'book-open' },
+    { id: 'story', label: 'Story / Challenge', icon: 'flame' },
+    { id: 'short', label: 'YouTube Short (≤60s)', icon: 'zap' }
+  ];
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:20px">
+      <div class="comp-search-shell">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <div>
+            <div style="font-size:15px;font-weight:700;color:var(--text-1)">1-Click Video Production Blueprint</div>
+            <div style="font-size:12.5px;color:var(--text-3)">Turn any topic into 3 titles, a 15-second spoken hook, thumbnail visual brief, chapter outline, and SEO tags.</div>
+          </div>
+          <button type="button" class="btn btn-gh btn-sm" onclick="openSettingsModal('ai')">
+            <span class="${aiReady ? 'live-dot' : ''}" style="${aiReady ? '' : 'width:7px;height:7px;border-radius:50%;background:var(--amber)'}"></span>
+            ${aiReady ? 'Gemini AI Active' : 'Built-In Mode · Add Free Gemini Key'}
+          </button>
+        </div>
+
+        <form onsubmit="event.preventDefault();generateVideoBlueprint()" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+          <input id="bpTopicInput" type="text" value="${esc(_blueprintState.topic || _blueprintState.title)}"
+            placeholder="What video do you want to make? (e.g. Fix Slow Blender Renders, First 100 Subscribers)…"
+            style="flex:2;min-width:240px;padding:11px 14px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;color:var(--text-1);font-size:13.5px;outline:none" />
+          <button type="submit" id="bpGenerateBtn" class="btn btn-acc" ${_blueprintState.loading ? 'disabled' : ''}>
+            <i data-lucide="sparkles" style="width:14px;height:14px"></i>
+            ${_blueprintState.loading ? 'Building Blueprint…' : 'Generate Blueprint'}
+          </button>
+        </form>
+
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="font-size:12px;color:var(--text-3)">Format:</span>
+          ${formats.map(f => `
+            <button type="button" class="btn ${_blueprintState.format === f.id ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setBlueprintFormat('${f.id}')">
+              <i data-lucide="${f.icon}" style="width:12px;height:12px"></i> ${f.label}
+            </button>`).join('')}
+        </div>
+      </div>
+
+      ${_blueprintState.loading ? `
+        <div class="card" style="padding:48px 24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+          <div class="spin" style="width:26px;height:26px"></div>
+          <div style="font-size:15px;font-weight:600;color:var(--text-1)">Crafting your production brief for "${esc(_blueprintState.topic)}"…</div>
+          <div style="font-size:12.5px;color:var(--text-3)">Generating high-CTR titles, spoken intro hook, thumbnail concept, and retention beats</div>
+        </div>` : r ? `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div style="display:flex;align-items:center;gap:8px">
+            <span class="idea-badge ${r.powered_by === 'gemini' ? 'gem' : 'proven'}">${r.powered_by === 'gemini' ? 'Gemini AI' : 'Built-In Studio Brief'}</span>
+            <span style="font-size:13px;color:var(--text-2)">Topic: <strong style="color:var(--text-1)">${esc(r.topic)}</strong></span>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn btn-gh btn-sm" onclick="copyBlueprintFullBrief()">
+              <i data-lucide="copy" style="width:13px;height:13px"></i> Copy Full Brief
+            </button>
+            <button type="button" class="btn btn-acc btn-sm" onclick="saveBlueprintToPipeline()">
+              <i data-lucide="plus" style="width:13px;height:13px"></i> Save to Pipeline
+            </button>
           </div>
         </div>
 
-        <!-- Idea Grid -->
-        <div style="display:grid;grid-template-columns:repeat(auto-fill, minmax(320px, 1fr));gap:14px">
-          ${filteredIdeas.map(idea => {
-            const tipKey = idea.type === 'moat_conv' ? 'moat_convergence'
-              : idea.type === 'gap_attack' ? 'gap_attack'
-              : idea.type === 'franchise' ? 'franchise_followup'
-              : idea.type === 'contrarian' ? 'contrarian_take'
-              : idea.type === 'mastery' ? 'mastery_blueprint'
-              : 'concept_match';
-            return `
-            <div class="card" style="background:var(--surface-2);border:1px solid var(--border);padding:14px;display:flex;flex-direction:column;justify-content:space-between;gap:12px">
+        <div class="blueprint-grid">
+          <div class="card spot-card reveal-card is-visible" style="padding:20px">
+            <div style="font-size:13px;font-weight:700;color:var(--text-1);margin-bottom:12px;display:flex;align-items:center;gap:7px">
+              <i data-lucide="type" style="width:15px;height:15px;color:var(--accent)"></i> 3 Title Options
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+              ${(r.titles || []).map((t, i) => `
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px">
+                  <span style="font-size:13px;font-weight:600;color:var(--text-1);line-height:1.35">${esc(t)}</span>
+                  <button type="button" class="btn btn-gh btn-sm" style="flex-shrink:0" onclick="useBlueprintTitle(${i})">Sculpt →</button>
+                </div>`).join('')}
+            </div>
+
+            <div style="font-size:13px;font-weight:700;color:var(--text-1);margin:18px 0 8px;display:flex;align-items:center;gap:7px">
+              <i data-lucide="mic" style="width:15px;height:15px;color:var(--pos)"></i> First 15-Second Spoken Hook
+            </div>
+            <div class="bp-hook-box">
+              <p style="font-size:13.5px;line-height:1.55;color:var(--text-1);margin:0">${esc(r.hook_script)}</p>
+            </div>
+          </div>
+
+          <div class="card spot-card reveal-card is-visible" style="padding:20px">
+            <div style="font-size:13px;font-weight:700;color:var(--text-1);margin-bottom:12px;display:flex;align-items:center;gap:7px">
+              <i data-lucide="image" style="width:15px;height:15px;color:var(--amber)"></i> Thumbnail Visual Brief
+            </div>
+            <div style="aspect-ratio:16/9;background:radial-gradient(circle at 75% 25%, rgba(255,59,48,0.22), #111116 68%);border:1px solid var(--border-strong);border-radius:12px;display:flex;align-items:center;justify-content:center;padding:16px;text-align:center;margin-bottom:12px">
               <div>
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
-                  <span style="font-size:11px;color:var(--text-3);cursor:pointer" data-tip="${tipKey}">${idea.formula}</span>
-                  <span class="num" style="font-size:11px;font-weight:500;color:var(--accent);cursor:pointer" data-tip="concept_match">${idea.score}% Match</span>
-                </div>
-                <div style="font-size:13px;font-weight:500;color:var(--text-1);line-height:1.4;margin-bottom:6px">${esc(idea.title)}</div>
-                <div style="font-size:11px;color:var(--text-3);line-height:1.4">${esc(idea.reason)}</div>
+                <div style="font-size:20px;font-weight:800;letter-spacing:0.05em;color:#fff;text-shadow:0 4px 16px rgba(0,0,0,0.6)">${esc(r.thumbnail_brief?.overlay_text || 'FOCUS')}</div>
+                <div style="font-size:11px;color:var(--text-2);margin-top:6px">Bold 2–3 word overlay concept</div>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;padding-top:10px;border-top:1px solid var(--border)">
-                <button class="btn btn-acc btn-sm" style="flex:1" onclick="sendIdeaToPipeline('${esc(idea.title)}', '${esc(idea.topic)}', ${idea.score})">
-                  <i data-lucide="plus" style="width:12px;height:12px"></i> Pipeline
-                </button>
-                <button class="btn btn-gh btn-sm" onclick="useIdeaInTitleLab('${esc(idea.title)}')" title="Test this idea in Title Lab">
-                  <i data-lucide="flask-conical" style="width:12px;height:12px"></i> Test
-                </button>
-              </div>
-            </div>`;
-          }).join('')}
+            </div>
+            <div style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text-2);line-height:1.5">
+              <div><strong style="color:var(--text-1)">Scene:</strong> ${esc(r.thumbnail_brief?.visual_scene || '')}</div>
+              <div><strong style="color:var(--text-1)">Colors:</strong> ${esc(r.thumbnail_brief?.color_contrast || '')}</div>
+            </div>
+          </div>
         </div>
-      </div>
+
+        <div class="blueprint-grid">
+          <div class="card spot-card reveal-card is-visible" style="padding:20px">
+            <div style="font-size:13px;font-weight:700;color:var(--text-1);margin-bottom:12px;display:flex;align-items:center;gap:7px">
+              <i data-lucide="list-ordered" style="width:15px;height:15px;color:var(--accent)"></i> Retention Chapter Outline
+            </div>
+            <div class="bp-timeline">
+              ${(r.outline || []).map(o => `
+                <div class="bp-beat">
+                  <span class="mono" style="font-size:11px;color:var(--amber);font-weight:600;min-width:74px">${esc(o.timestamp)}</span>
+                  <div>
+                    <div style="font-size:13px;font-weight:600;color:var(--text-1)">${esc(o.beat)}</div>
+                    <div style="font-size:12px;color:var(--text-3);margin-top:2px;line-height:1.45">${esc(o.notes)}</div>
+                  </div>
+                </div>`).join('')}
+            </div>
+          </div>
+
+          <div class="card spot-card reveal-card is-visible" style="padding:20px">
+            <div style="font-size:13px;font-weight:700;color:var(--text-1);margin-bottom:12px;display:flex;align-items:center;gap:7px">
+              <i data-lucide="search" style="width:15px;height:15px;color:var(--pos)"></i> SEO Description &amp; Tags
+            </div>
+            <p style="font-size:12.5px;color:var(--text-2);line-height:1.55;margin-bottom:12px">${esc(r.seo_pack?.description_opener || '')}</p>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${(r.seo_pack?.tags || []).map(tag => `<span class="chip">${esc(tag)}</span>`).join('')}
+            </div>
+          </div>
+        </div>` : `
+        <div class="card" style="padding:40px 24px;text-align:center;color:var(--text-3)">
+          <i data-lucide="clapperboard" style="width:28px;height:28px;color:var(--accent);display:block;margin:0 auto 10px"></i>
+          <div style="font-size:15px;font-weight:600;color:var(--text-1);margin-bottom:6px">Ready when you are</div>
+          <div style="font-size:13px;max-width:460px;margin:0 auto">Pick a format above and enter a video topic, or click <strong>Blueprint</strong> on any card in <strong>Ideas</strong>.</div>
+        </div>`}
     </div>`;
 }
 
 /* ── S3. Content Pipeline Kanban ─────────────────────────────────────────── */
 function renderStudioPipelineHtml() {
   const stages = [
-    { key: 'idea', label: 'Ideas & Research', icon: 'lightbulb', hint: 'Raw concepts & gaps' },
-    { key: 'making', label: 'In Production', icon: 'hammer', hint: 'Scripting & filming' },
-    { key: 'scheduled', label: 'Scheduled', icon: 'clock', hint: 'Rendered & queued' },
-    { key: 'published', label: 'Published', icon: 'check-circle-2', hint: 'Live telemetry' }
+    { key: 'idea', label: 'Ideas', icon: 'lightbulb' },
+    { key: 'making', label: 'Production', icon: 'hammer' },
+    { key: 'scheduled', label: 'Scheduled', icon: 'clock' },
+    { key: 'published', label: 'Published', icon: 'check-circle-2' }
   ];
 
   return `
     <div>
-      <!-- Kanban Header Bar -->
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;flex-wrap:wrap;gap:10px" data-tip="content_pipeline">
-        <div style="font-size:12px;color:var(--t3)" data-tip="pipeline_stages">
-          Drag & drop cards between stages, or use stage shift arrows. Published videos auto-sync upon refresh.
-        </div>
-        <button class="btn btn-acc btn-sm" onclick="openAddPipelineCardModal()">
-          <i data-lucide="plus" style="width:13px;height:13px"></i> Add New Idea
-        </button>
-      </div>
+      <form onsubmit="event.preventDefault();addQuickPipelineCard()" class="comp-search-shell" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px">
+        <input id="quickIdeaTitle" type="text" placeholder="Add a new video title or concept to your pipeline…" style="flex:2;min-width:220px;padding:10px 14px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" required />
+        <input id="quickIdeaTopic" type="text" placeholder="Topic tag (optional)" style="flex:1;min-width:140px;padding:10px 14px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" />
+        <button type="submit" class="btn btn-acc btn-sm"><i data-lucide="plus" style="width:13px;height:13px"></i> Add Idea</button>
+      </form>
 
-      <!-- 4-Column Board -->
       <div class="studio-kanban-board">
         ${stages.map(st => {
           const cardsInStage = pipelineCards.filter(c => c.stage === st.key);
@@ -999,7 +1204,6 @@ function renderStudioPipelineHtml() {
             <div class="studio-kanban-col"
                  ondragover="event.preventDefault()"
                  ondrop="pipelineDrop(event, '${st.key}')">
-              <!-- Column Header -->
               <div class="studio-kanban-col-hdr">
                 <div class="studio-col-title">
                   <i data-lucide="${st.icon}" style="width:13px;height:13px"></i>
@@ -1008,17 +1212,31 @@ function renderStudioPipelineHtml() {
                 <span class="badge bdg-dim" style="font-family:var(--f-mono);font-size:10px;font-weight:700">${cardsInStage.length}</span>
               </div>
 
-              <!-- Column Body (Scrollable) -->
               <div class="pipeline-cards-list">
                 ${cardsInStage.length ? cardsInStage.map(card => renderPipelineCardHtml(card)).join('') : `
-                  <div style="padding:32px 10px;text-align:center;color:var(--t4);font-size:11px;border:1.5px dashed var(--line-1);border-radius:var(--r-s)">
-                    Drop cards here
+                  <div style="padding:28px 10px;text-align:center;color:var(--text-3);font-size:12px;border:1px dashed var(--border);border-radius:10px">
+                    No cards in ${st.label}
                   </div>`}
               </div>
             </div>`;
         }).join('')}
       </div>
     </div>`;
+}
+
+function addQuickPipelineCard() {
+  const titleEl = document.getElementById('quickIdeaTitle');
+  const topicEl = document.getElementById('quickIdeaTopic');
+  const title = titleEl?.value.trim();
+  if (!title) return;
+  const topic = topicEl?.value.trim() || 'general';
+  createPipelineCard({ title, topic, stage: 'idea' });
+  const p = document.getElementById('studioSubPanel');
+  if (p) {
+    p.innerHTML = renderStudioPipelineHtml();
+    if (window.lucide) window.lucide.createIcons();
+  }
+  toast('Added to pipeline!', 's');
 }
 
 function renderPipelineCardHtml(card) {
@@ -1078,7 +1296,10 @@ function pipelineDrop(e, targetStage) {
     card.stage = targetStage;
     savePipelineCards();
     const p = document.getElementById('studioSubPanel');
-    if (p) p.innerHTML = renderStudioPipelineHtml();
+    if (p) {
+      p.innerHTML = renderStudioPipelineHtml();
+      if (window.lucide) window.lucide.createIcons();
+    }
     toast(`Moved to ${targetStage.toUpperCase()}`, 's');
   }
   draggedCardId = null;
@@ -1094,7 +1315,10 @@ function shiftPipelineCard(id, delta) {
     card.stage = order[nextIdx];
     savePipelineCards();
     const p = document.getElementById('studioSubPanel');
-    if (p) p.innerHTML = renderStudioPipelineHtml();
+    if (p) {
+      p.innerHTML = renderStudioPipelineHtml();
+      if (window.lucide) window.lucide.createIcons();
+    }
   }
 }
 
@@ -1102,7 +1326,10 @@ function deletePipelineCard(id) {
   pipelineCards = pipelineCards.filter(c => c.id !== id);
   savePipelineCards();
   const p = document.getElementById('studioSubPanel');
-  if (p) p.innerHTML = renderStudioPipelineHtml();
+  if (p) {
+    p.innerHTML = renderStudioPipelineHtml();
+    if (window.lucide) window.lucide.createIcons();
+  }
   toast('Card deleted', 'e');
 }
 

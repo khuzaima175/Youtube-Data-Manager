@@ -148,11 +148,11 @@ class DeepReactiveStore {
 const _appStore = new DeepReactiveStore({
   activeChannel: null,
   selectedTopic: null,
-  titleLabDraft: 'How EUV Lithography Works: The Secret to 2nm Chips (Explained)',
+  titleLabDraft: '',
   pipelineCards: [],
   filterQuery: '',
   radarRange: '90d',
-  themeAccent: 'cyan'
+  themeAccent: 'vermilion'
 });
 
 const appState = _appStore.proxy;
@@ -290,19 +290,32 @@ let _channelBaselinesTs = 0;
 
 // Studio & Content Pipeline State
 let studioSubTab = 'lab'; // 'lab' | 'pipeline'
-let titleLabDraft = 'How EUV Lithography Works: The Secret to 2nm Chips (Explained)';
+let titleLabDraft = '';
 let pipelineCards = [];
 let pipelineIdeaFilter = 'all';
 
 try {
-  const stored = localStorage.getItem('yt_pipeline_cards');
-  pipelineCards = stored ? JSON.parse(stored) : [
-    { id: 'card-1', title: 'Why GD&T Tolerances Fail in High Volume Production', topic: 'gdt', stage: 'making', score: 94, targetDate: '2026-08-20', notes: 'Focus on CMM inspection pitfalls', createdAt: Date.now() - 3 * 864e5 },
-    { id: 'card-2', title: 'EUV Lithography Explained: The Physics of 2nm Chips', topic: 'euv', stage: 'scheduled', score: 98, targetDate: '2026-08-18', notes: 'ASML mirror optics teardown', createdAt: Date.now() - 5 * 864e5 },
-    { id: 'card-3', title: 'How Ray Tracing Shaders Really Work Under the Hood', topic: 'ray tracing', stage: 'idea', score: 88, notes: 'BVH traversal walkthrough', createdAt: Date.now() - 1 * 864e5 }
-  ];
+  const stored = JSON.parse(localStorage.getItem('yt_pipeline_cards') || '[]');
+  pipelineCards = Array.isArray(stored) ? stored : [];
 } catch {
   pipelineCards = [];
+}
+
+function createPipelineCard(record = {}) {
+  const card = {
+    id: record.id || ('card-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6)),
+    title: String(record.title || 'Untitled Video Idea').trim(),
+    topic: String(record.topic || record.tag || '').trim(),
+    stage: ['idea', 'scripting', 'making', 'scheduled', 'published'].includes(record.stage) ? record.stage : 'idea',
+    score: typeof record.score === 'number' ? record.score : null,
+    targetDate: record.targetDate || '',
+    notes: String(record.notes || '').trim(),
+    createdAt: Number(record.createdAt) || Date.now()
+  };
+  pipelineCards.unshift(card);
+  if (typeof savePipelineCards === 'function') savePipelineCards();
+  else try { localStorage.setItem('yt_pipeline_cards', JSON.stringify(pipelineCards)); } catch { }
+  return card;
 }
 
 // Void Miner & AI Synthesizer State
@@ -402,6 +415,31 @@ function proxyImg(url) {
     return '/api/img-proxy?url=' + encodeURIComponent(url);
   }
   return url;
+}
+
+function ytThumb(v) {
+  if (!v) return '';
+  const vid = v.id || v.video_id || '';
+  const raw = v.thumb || v.thumbnail_url || v.thumbnail || (vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : '');
+  return proxyImg(raw);
+}
+
+function ytThumbError(img, vid) {
+  if (!img) return;
+  const step = Number(img.dataset.fbStep || '0');
+  const id = vid || img.dataset.vid || '';
+  if (id && step === 0) {
+    img.dataset.fbStep = '1';
+    img.src = proxyImg(`https://i.ytimg.com/vi/${id}/hqdefault.jpg`);
+    return;
+  }
+  if (id && step === 1) {
+    img.dataset.fbStep = '2';
+    img.src = proxyImg(`https://i.ytimg.com/vi/${id}/mqdefault.jpg`);
+    return;
+  }
+  img.dataset.fbStep = 'done';
+  img.closest('.vid-thumb-box')?.classList.add('is-fallback');
 }
 
 function isYouTubeShort(v) {

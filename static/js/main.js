@@ -165,19 +165,31 @@ window.toggleSidebar = toggleSidebar;
 function sp(p) {
   closeDeepDive();
   toggleSidebar(false);
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduced && typeof document.startViewTransition === 'function') {
+    try {
+      document.startViewTransition(() => _executeSp(p));
+      return;
+    } catch { }
+  }
   const inner = document.querySelector('.canvas-body-inner');
-  if (inner && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (inner && !reduced) {
     inner.classList.add('is-transitioning');
     setTimeout(() => {
       _executeSp(p);
       inner.classList.remove('is-transitioning');
-    }, 80);
+    }, 90);
   } else {
     _executeSp(p);
   }
 }
 
 function _executeSp(p) {
+  const aliases = { search: 'channels', topics: 'radar', ideas: 'radar', home: 'dash', plan: 'studio' };
+  const focusSearch = p === 'search';
+  p = aliases[p] || p;
+  if (!['dash', 'channels', 'radar', 'studio'].includes(p)) p = 'dash';
+
   document.querySelectorAll('.page').forEach(x => x.classList.remove('on'));
   document.querySelectorAll('.sb-nav-item').forEach(x => x.classList.remove('active'));
   document.querySelectorAll('.m-nav-item').forEach(x => x.classList.remove('on'));
@@ -195,9 +207,8 @@ function _executeSp(p) {
   const titles = {
     dash: 'Overview',
     channels: 'Competitors',
-    radar: 'Topic Opportunities',
-    studio: 'Creator Studio',
-    search: 'Channel Search'
+    radar: 'Ideas',
+    studio: 'Studio'
   };
 
   if (pageEl) pageEl.classList.add('on');
@@ -215,12 +226,15 @@ function _executeSp(p) {
     renderDash().then(() => {
       const el = document.getElementById('dashMain');
       if (el) el.classList.add('view-content-ready');
+      if (window.Reveal) window.Reveal.init();
     }).catch(() => {});
   }
   if (p === 'channels') {
     renderChannels().then(() => {
       const el = document.getElementById('chTbl');
       if (el) el.classList.add('view-content-ready');
+      if (window.Reveal) window.Reveal.init();
+      if (focusSearch) setTimeout(() => document.getElementById('addInput')?.focus(), 60);
     }).catch(() => {});
   }
   if (p === 'radar') {
@@ -233,14 +247,13 @@ function _executeSp(p) {
       const el = document.getElementById('radarMain');
       if (el) el.classList.add('view-content-ready');
     }
+    if (window.Reveal) window.Reveal.init();
   }
   if (p === 'studio') {
     renderStudio();
     const el = document.getElementById('studioMain');
     if (el) el.classList.add('view-content-ready');
-  }
-  if (p === 'search') {
-    setTimeout(() => document.getElementById('srInput')?.focus(), 50);
+    if (window.Reveal) window.Reveal.init();
   }
 
   if (typeof updateSidebarChannelPill === 'function') updateSidebarChannelPill();
@@ -250,6 +263,7 @@ function _executeSp(p) {
   serializeStateToHash();
   const canvasBody = document.getElementById('canvasBody');
   if (canvasBody) canvasBody.scrollTo({ top: 0, behavior: 'instant' });
+  if (window.Reveal?.refreshScroll) window.Reveal.refreshScroll();
 }
 
 function updateSidebarChannelPill() {
@@ -500,11 +514,6 @@ function renderCompareTray() {
     }
   }
 
-  const chipsEl = document.getElementById('compareTrayChips');
-  const popoverList = document.getElementById('comparePopoverList');
-  const compareNowWrap = document.getElementById('compareNowWrap');
-  if (!chipsEl) return;
-
   const me = all.find(c => c.is_primary);
   const primaryId = me ? me.id : (all[0]?.id || null);
 
@@ -513,17 +522,21 @@ function renderCompareTray() {
 
   const displayChannels = all.filter(c => currentSet.has(c.id)).slice(0, 5);
 
-  chipsEl.innerHTML = displayChannels.map(ch => {
-    const isMe = ch.is_primary;
-    const col = colorOf(ch);
-    return `
-      <div class="compare-chip ${isMe ? 'chip-me' : ''}" onclick="toggleCompare('${esc(ch.id)}')">
-        <span class="dot" style="background:${col}"></span>
-        <span>${esc(ch.name.length > 8 ? ch.name.slice(0, 8) + '…' : ch.name)}</span>
-        ${!isMe ? '<span class="rm">✕</span>' : ''}
-      </div>`;
-  }).join('');
+  const chipsEl = document.getElementById('compareTrayChips');
+  if (chipsEl) {
+    chipsEl.innerHTML = displayChannels.map(ch => {
+      const isMe = ch.is_primary;
+      const col = colorOf(ch);
+      return `
+        <div class="compare-chip ${isMe ? 'chip-me' : ''}" onclick="toggleCompare('${esc(ch.id)}')">
+          <span class="dot" style="background:${col}"></span>
+          <span>${esc(ch.name.length > 8 ? ch.name.slice(0, 8) + '…' : ch.name)}</span>
+          ${!isMe ? '<span class="rm">✕</span>' : ''}
+        </div>`;
+    }).join('');
+  }
 
+  const popoverList = document.getElementById('comparePopoverList');
   if (popoverList) {
     popoverList.innerHTML = all.map(ch => {
       const checked = currentSet.has(ch.id) ? 'checked' : '';
@@ -537,8 +550,31 @@ function renderCompareTray() {
     }).join('');
   }
 
+  const compareNowWrap = document.getElementById('compareNowWrap');
   if (compareNowWrap) {
     compareNowWrap.style.display = displayChannels.length >= 2 ? 'block' : 'none';
+  }
+
+  // Sync floating glass Compare Dock
+  const dock = document.getElementById('compareDock');
+  if (dock) {
+    if (compareSet.length >= 1 && displayChannels.length >= 2) {
+      dock.innerHTML = `
+        <span style="font-size:12px;font-weight:600;color:var(--text-2)">Comparing ${displayChannels.length}</span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          ${displayChannels.map(ch => `
+            <span style="display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;background:var(--surface-2);border:1px solid var(--border);font-size:11.5px;color:var(--text-1)">
+              ${esc(ch.name.length > 14 ? ch.name.slice(0, 14) + '…' : ch.name)}
+              ${!ch.is_primary ? `<button type="button" onclick="toggleCompare('${esc(ch.id)}')" style="background:none;border:none;color:var(--text-3);cursor:pointer;font-size:11px;line-height:1">✕</button>` : ''}
+            </span>
+          `).join('')}
+        </div>
+        <button type="button" class="btn btn-acc btn-sm" onclick="openCompareSet()">Compare Now →</button>
+      `;
+      dock.classList.add('open');
+    } else {
+      dock.classList.remove('open');
+    }
   }
 }
 
@@ -582,11 +618,23 @@ function toggleCompare(channelId) {
 
 function toggleComparePopover(event) {
   if (event) event.stopPropagation();
+  const addWrap = document.querySelector('.comp-search-input-wrap');
+  const addDd = document.getElementById('addDropdown');
+  if (addDd && addDd.style.display !== 'none' && addWrap && !addWrap.contains(e.target) && !e.target.closest?.('.niche-chip')) {
+    closeAddSuggestions();
+  }
+
   const p = document.getElementById('comparePopover');
   if (p) p.classList.toggle('open');
 }
 
 function openCompareSet() {
+  const addWrap = document.querySelector('.comp-search-input-wrap');
+  const addDd = document.getElementById('addDropdown');
+  if (addDd && addDd.style.display !== 'none' && addWrap && !addWrap.contains(e.target) && !e.target.closest?.('.niche-chip')) {
+    closeAddSuggestions();
+  }
+
   const p = document.getElementById('comparePopover');
   if (p) p.classList.remove('open');
   const me = all.find(c => c.is_primary) || all[0];
@@ -621,19 +669,17 @@ function renderCommandPalette(query) {
 
   const channels = all.filter(c => c.name.toLowerCase().includes(q) || (c.handle || '').toLowerCase().includes(q));
   const actions = [
-    { title: 'Go to Dashboard', icon: 'dashboard', action: () => sp('dash') },
-    { title: 'Go to My Channels', icon: 'subscriptions', action: () => sp('channels') },
-    { title: 'Go to Studio (Title Lab & Kanban)', icon: 'movie_filter', action: () => sp('studio') },
-    { title: 'Generate Intelligence Report (PDF / Markdown)', icon: 'description', action: () => openReportModal() },
-    { title: 'Toggle Compact / Comfortable Density', icon: 'view_compact', action: () => toggleDensity() },
-    { title: 'Data Health & Cache Inspector', icon: 'monitor_heart', action: () => toggleDataHealthPopover() },
-    { title: 'Copy Shareable Dashboard State Link', icon: 'share', action: () => copyShareLink() },
-    { title: 'My Channel Pulse & Achievements', icon: 'person', action: () => toggleMyPulse() },
-    { title: 'Settings & Control Room', icon: 'settings', action: () => openSettingsModal() },
-    { title: 'Search YouTube Channels', icon: 'search', action: () => sp('search') },
-    { title: 'Export Channels as CSV', icon: 'download', action: () => exportCSV() },
-    { title: 'Refresh All Data', icon: 'refresh', action: () => refreshAll() },
-    { title: 'Keyboard Shortcuts Cheat Sheet', icon: 'help', action: () => openShortcutsModal() },
+    { title: 'Go to Overview', icon: 'layout-dashboard', action: () => sp('dash') },
+    { title: 'Competitors & Add Channel', icon: 'users', action: () => sp('channels') },
+    { title: 'Ideas Worth Making', icon: 'sparkles', action: () => sp('radar') },
+    { title: 'Studio: Title Sculptor', icon: 'pen-tool', action: () => { sp('studio'); if (typeof setStudioSubTab === 'function') setStudioSubTab('lab'); } },
+    { title: 'Studio: Video Blueprint Generator', icon: 'file-text', action: () => { sp('studio'); if (typeof setStudioSubTab === 'function') setStudioSubTab('blueprint'); } },
+    { title: 'Studio: My Content Pipeline', icon: 'kanban', action: () => { sp('studio'); if (typeof setStudioSubTab === 'function') setStudioSubTab('pipeline'); } },
+    { title: 'Ask AI Channel Coach', icon: 'bot', action: () => { if (typeof openChannelCoachModal === 'function') openChannelCoachModal(); } },
+    { title: 'Settings & Gemini AI Key', icon: 'settings', action: () => openSettingsModal() },
+    { title: 'Refresh All Channels', icon: 'refresh-cw', action: () => refreshAll() },
+    { title: 'Export Competitors CSV', icon: 'download', action: () => exportCSV() },
+    { title: 'Shortcuts & Metric Glossary', icon: 'help-circle', action: () => window.GlossaryModal ? window.GlossaryModal.open() : openShortcutsModal() },
   ].filter(a => a.title.toLowerCase().includes(q));
 
   cmdIndex = 0;
@@ -657,7 +703,7 @@ function renderCommandPalette(query) {
       const isSelected = !channels.length && i === 0;
       html += `
         <div class="cmd-item ${isSelected ? 'selected' : ''}" data-type="action" data-index="${i}">
-          <span class="msi" style="font-size:16px;color:var(--t3)">${a.icon}</span>
+          <i data-lucide="${a.icon}" style="width:15px;height:15px;color:var(--text-3);flex-shrink:0"></i>
           <span style="flex:1">${esc(a.title)}</span>
         </div>`;
     });
@@ -668,6 +714,7 @@ function renderCommandPalette(query) {
   }
 
   listEl.innerHTML = html;
+  if (window.lucide) window.lucide.createIcons();
 
   listEl.querySelectorAll('.cmd-item').forEach(item => {
     item.addEventListener('click', () => {
@@ -857,8 +904,9 @@ document.addEventListener('keydown', e => {
   if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') {
     if (e.key === 'Escape') {
       document.activeElement.blur();
+    } else {
+      return;
     }
-    return;
   }
 
   if (e.key === '1') {
@@ -921,11 +969,12 @@ document.addEventListener('keydown', e => {
     closeShortcutsModal();
     closeSettingsModal();
     closeReportModal();
+    if (typeof closeChannelCoachModal === 'function') closeChannelCoachModal();
     if (typeof closeAiSynthesizerModal === 'function') closeAiSynthesizerModal();
     closeSearchSuggestions();
     closeAddSuggestions();
     closeNavOverflow();
-    skipTour();
+    if (typeof skipTour === 'function') skipTour();
     document.getElementById('comparePopover')?.classList.remove('open');
     document.getElementById('bellPopover')?.classList.remove('open');
     document.getElementById('myPulsePopover')?.classList.remove('open');
@@ -936,6 +985,12 @@ document.addEventListener('keydown', e => {
 
 document.addEventListener('click', e => {
   const path = e.composedPath ? e.composedPath() : [];
+
+  const addWrap = document.querySelector('.comp-search-input-wrap');
+  const addDd = document.getElementById('addDropdown');
+  if (addDd && addDd.style.display !== 'none' && addWrap && !addWrap.contains(e.target) && !e.target.closest?.('.niche-chip')) {
+    closeAddSuggestions();
+  }
 
   const p = document.getElementById('comparePopover');
   const btn = document.getElementById('compareAddBtn');
@@ -976,6 +1031,8 @@ document.addEventListener('click', e => {
   const sfHint = document.getElementById('sfKbdHint');
   if (sfHint) sfHint.textContent = kbdShortcutText;
 
+  if (typeof fetchAiStatus === 'function') fetchAiStatus();
+
   await fetchAll();
   await loadAllSnapshots();
   loadInboxItems();
@@ -984,28 +1041,6 @@ document.addEventListener('click', e => {
   renderDash();
 
   deserializeStateFromHash();
-
-  // Phase 6: Reactive AppState Event Subscriptions
-  window.addEventListener('appstate:selectedTopic', e => {
-    const topic = e.detail?.value;
-    if (topic && typeof openTitleLabWithTopic === 'function') {
-      openTitleLabWithTopic(topic);
-    }
-  });
-
-  window.addEventListener('appstate:filterQuery', e => {
-    const q = e.detail?.value || '';
-    if (typeof filterCompetitorGrid === 'function' && document.getElementById('benchTableBody')) {
-      filterCompetitorGrid(q);
-    }
-  });
-
-  // First run onboarding tour check
-  try {
-    if (!localStorage.getItem('yt_tour_completed')) {
-      setTimeout(() => startSpotlightTour(), 800);
-    }
-  } catch { }
 })();
 
 /* ── 11. Touch Ergonomics & Orientation Handlers (Phase 14) ───────────────── */

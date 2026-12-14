@@ -286,6 +286,63 @@ def test_estimate_credibility_endpoint():
     assert data.get("success") is True
     print("PASS: /api/topics/estimate-credibility endpoint verified")
 
+def test_ai_settings_endpoint():
+    client = app.test_client()
+    resp = client.get("/api/settings/ai")
+    assert resp.status_code == 200
+    data = resp.get_json()
+    assert "configured" in data
+    assert "model" in data
+    assert "gemini_api_key" not in data
+    assert isinstance(data.get("models"), list) and len(data["models"]) >= 2
+
+    resp2 = client.get("/api/settings/get-webhook")
+    assert resp2.status_code == 200
+    assert "gemini_api_key" not in resp2.get_json()
+
+    resp3 = client.post("/api/settings/ai", json={"model": "gemini-3.5-flash-lite"})
+    assert resp3.status_code == 200
+    assert resp3.get_json().get("model") == "gemini-3.5-flash-lite"
+    print("PASS: /api/settings/ai safe schema & key redaction verified")
+
+def test_video_blueprint_endpoint():
+    client = app.test_client()
+    for fmt in ("tutorial", "short"):
+        resp = client.post("/api/ai/video-blueprint", json={
+            "topic": "Sheet Metal Bends",
+            "title": "How to Avoid Sheet Metal Tear",
+            "format": fmt,
+            "channel_name": "CADable"
+        })
+        assert resp.status_code == 200
+        d = resp.get_json()
+        assert d.get("format") == fmt
+        assert isinstance(d.get("titles"), list) and len(d["titles"]) == 3
+        assert isinstance(d.get("hook_script"), str) and len(d["hook_script"]) > 10
+        assert isinstance(d.get("thumbnail_brief"), dict) and d["thumbnail_brief"].get("overlay_text")
+        assert isinstance(d.get("outline"), list) and len(d["outline"]) >= 3
+        assert isinstance(d.get("seo_pack"), dict) and isinstance(d["seo_pack"].get("tags"), list)
+    print("PASS: /api/ai/video-blueprint endpoint verified (tutorial & short)")
+
+def test_channel_coach_endpoint():
+    client = app.test_client()
+    resp = client.post("/api/ai/channel-coach", json={
+        "channel_name": "CADable",
+        "subscribers": "27.1K",
+        "typical_views": 493,
+        "top_topics": ["orthographic", "sheet metal", "extrude"],
+        "breakout_titles": ["SolidWorks Sheet Metal Full Guide"],
+        "goal": "Reach 50K subscribers"
+    })
+    assert resp.status_code == 200
+    d = resp.get_json()
+    assert isinstance(d.get("headline"), str) and len(d["headline"]) > 5
+    recs = d.get("recommendations") or []
+    assert len(recs) == 3
+    for r in recs:
+        assert r.get("title") and r.get("topic") and r.get("why_now") and r.get("first_line_hook")
+    print("PASS: /api/ai/channel-coach endpoint verified")
+
 if __name__ == "__main__":
     test_websub_get_challenge()
     test_websub_post_xml()
@@ -306,4 +363,7 @@ if __name__ == "__main__":
     test_empirical_buhlmann_k_estimation()
     test_blue_ocean_production_code_invariant()
     test_estimate_credibility_endpoint()
-    print("\nALL BACKEND AUTOMATED TESTS PASSED (19/19)!")
+    test_ai_settings_endpoint()
+    test_video_blueprint_endpoint()
+    test_channel_coach_endpoint()
+    print("\nALL BACKEND AUTOMATED TESTS PASSED (22/22)!")

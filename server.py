@@ -131,16 +131,38 @@ def fmt_duration(secs: int) -> str:
     return f"{m}:{s:02d}"
 
 
-def classify_is_short(duration_seconds: int, thumb_width: int = 0, thumb_height: int = 0) -> bool:
+def _safe_int(value, default: int = 0) -> int:
+    """Convert finite numeric values to int without failing on formatted strings like '1.2K'."""
+    if value is None or isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else default
+    s = str(value).strip()
+    if not s:
+        return default
+    try:
+        f = float(s)
+        return int(f) if math.isfinite(f) else default
+    except (ValueError, TypeError):
+        return default
+
+
+def classify_is_short(duration_seconds: int, thumb_width: int = 0, thumb_height: int = 0, title: str = "") -> bool:
     """
     Classify video as YouTube Short.
-    YouTube expanded Shorts to 3 min (180s) in Oct 2024 with orientation requirement.
+    YouTube Data API v3 returns letterboxed 16:9/4:3 thumbnail dimensions even for Shorts,
+    so duration <= 62s, explicit #short/#shorts tags (up to 183s), or vertical thumbnails indicate a Short.
     """
-    if duration_seconds is None or duration_seconds > 183:  # 180s cap + small encoding buffer
+    if duration_seconds is None or duration_seconds <= 0 or duration_seconds > 183:
         return False
-    if thumb_width and thumb_height:
-        return thumb_height > thumb_width  # vertical or square-leaning thumbnail
-    return duration_seconds <= 60
+    if thumb_width and thumb_height and thumb_height > thumb_width:
+        return True
+    if duration_seconds <= 62:
+        return True
+    t = (title or "").lower()
+    return "#shorts" in t or "#short" in t
 
 
 def best_thumb_info(thumbnails: dict):
@@ -366,22 +388,26 @@ def fetch_recent_videos(youtube, channel_id: str, n: int = 6) -> list:
         vs     = sm_st.get(vid_id, {})
         cd     = sm_cd.get(vid_id, {})
         dur_s  = parse_duration(cd.get("duration", ""))
+        thumb_url, tw, th = best_thumb_info(sn.get("thumbnails", {}))
         result.append({
-            "id":            vid_id,
-            "title":         sn.get("title", ""),
-            "date":          sn.get("publishedAt", "")[:10],
-            "published_at":  sn.get("publishedAt", ""),
-            "url":           f"https://youtube.com/watch?v={vid_id}",
-            "thumb":         best_thumb(sn.get("thumbnails", {})),
-            "views":         fmt(vs.get("viewCount", 0)),
-            "views_raw":     int(vs.get("viewCount", 0)),
-            "view_count":    int(vs.get("viewCount", 0)),
-            "likes":         fmt(vs.get("likeCount", 0)),
-            "like_count":    int(vs.get("likeCount", 0)),
-            "comments":      fmt(vs.get("commentCount", 0)),
-            "comment_count": int(vs.get("commentCount", 0)),
-            "duration_secs": dur_s,
-            "duration":      fmt_duration(dur_s),
+            "id":               vid_id,
+            "title":            sn.get("title", ""),
+            "date":             sn.get("publishedAt", "")[:10],
+            "published_at":     sn.get("publishedAt", ""),
+            "url":              f"https://youtube.com/watch?v={vid_id}",
+            "thumb":            thumb_url,
+            "thumbnail_width":  tw,
+            "thumbnail_height": th,
+            "views":            fmt(vs.get("viewCount", 0)),
+            "views_raw":        int(vs.get("viewCount", 0)),
+            "view_count":       int(vs.get("viewCount", 0)),
+            "likes":            fmt(vs.get("likeCount", 0)),
+            "like_count":       int(vs.get("likeCount", 0)),
+            "comments":         fmt(vs.get("commentCount", 0)),
+            "comment_count":    int(vs.get("commentCount", 0)),
+            "is_short":         classify_is_short(dur_s, tw, th, title=sn.get("title", "")),
+            "duration_secs":    dur_s,
+            "duration":         fmt_duration(dur_s),
         })
     return result
 
@@ -429,22 +455,26 @@ def fetch_all_videos(youtube, channel_id: str, max_videos: int = 500) -> list:
             vs     = sm_st.get(vid_id, {})
             cd     = sm_cd.get(vid_id, {})
             dur_s  = parse_duration(cd.get("duration", ""))
+            thumb_url, tw, th = best_thumb_info(sn.get("thumbnails", {}))
             result.append({
-                "id":            vid_id,
-                "title":         sn.get("title", ""),
-                "date":          sn.get("publishedAt", "")[:10],
-                "published_at":  sn.get("publishedAt", ""),
-                "url":           f"https://youtube.com/watch?v={vid_id}",
-                "thumb":         best_thumb(sn.get("thumbnails", {})),
-                "views":         fmt(vs.get("viewCount", 0)),
-                "views_raw":     int(vs.get("viewCount", 0)),
-                "view_count":    int(vs.get("viewCount", 0)),
-                "likes":         fmt(vs.get("likeCount", 0)),
-                "like_count":    int(vs.get("likeCount", 0)),
-                "comments":      fmt(vs.get("commentCount", 0)),
-                "comment_count": int(vs.get("commentCount", 0)),
-                "duration_secs": dur_s,
-                "duration":      fmt_duration(dur_s),
+                "id":               vid_id,
+                "title":            sn.get("title", ""),
+                "date":             sn.get("publishedAt", "")[:10],
+                "published_at":     sn.get("publishedAt", ""),
+                "url":              f"https://youtube.com/watch?v={vid_id}",
+                "thumb":            thumb_url,
+                "thumbnail_width":  tw,
+                "thumbnail_height": th,
+                "views":            fmt(vs.get("viewCount", 0)),
+                "views_raw":        int(vs.get("viewCount", 0)),
+                "view_count":       int(vs.get("viewCount", 0)),
+                "likes":            fmt(vs.get("likeCount", 0)),
+                "like_count":       int(vs.get("likeCount", 0)),
+                "comments":         fmt(vs.get("commentCount", 0)),
+                "comment_count":    int(vs.get("commentCount", 0)),
+                "is_short":         classify_is_short(dur_s, tw, th, title=sn.get("title", "")),
+                "duration_secs":    dur_s,
+                "duration":         fmt_duration(dur_s),
             })
     return result
 
@@ -824,20 +854,36 @@ def sync_videos():
             dur = v.get("duration_seconds")
             if dur is None:
                 dur = v.get("duration_secs", 0)
-            tw = int(v.get("thumbnail_width") or 0)
-            th = int(v.get("thumbnail_height") or 0)
+            dur = _safe_int(dur, 0)
+            tw = _safe_int(v.get("thumbnail_width"), 0)
+            th = _safe_int(v.get("thumbnail_height"), 0)
             is_short = v.get("is_short")
-            if is_short is None:
-                is_short = classify_is_short(dur, tw, th)
+            if not isinstance(is_short, bool):
+                is_short = classify_is_short(dur, tw, th, title=v.get("title", ""))
 
             published_at = v.get("published_at") or v.get("date") or now_iso
             # Standardize date to ISO if needed
             if len(str(published_at)) == 10:
                 published_at = f"{published_at}T00:00:00Z"
 
-            views = int(v.get("views") or v.get("views_raw") or v.get("view_count") or 0)
-            likes = int(v.get("likes") or v.get("likes_raw") or v.get("like_count") or 0)
-            comments = int(v.get("comments") or v.get("comments_raw") or v.get("comment_count") or 0)
+            views = _safe_int(
+                v.get("view_count") if v.get("view_count") is not None
+                else v.get("views_raw") if v.get("views_raw") is not None
+                else v.get("views"),
+                0,
+            )
+            likes = _safe_int(
+                v.get("like_count") if v.get("like_count") is not None
+                else v.get("likes_raw") if v.get("likes_raw") is not None
+                else v.get("likes"),
+                0,
+            )
+            comments = _safe_int(
+                v.get("comment_count") if v.get("comment_count") is not None
+                else v.get("comments_raw") if v.get("comments_raw") is not None
+                else v.get("comments"),
+                0,
+            )
             thumb = v.get("thumbnail_url") or v.get("thumb") or ""
 
             rows.append({
@@ -1300,7 +1346,7 @@ def generate_llm_titles():
     }
 
     # Check for external LLM API keys
-    gemini_key = os.getenv("GEMINI_API_KEY")
+    gemini_key, _, _ = _get_gemini_config()
     openai_key = os.getenv("OPENAI_API_KEY")
 
     if gemini_key or openai_key:
@@ -1310,24 +1356,15 @@ def generate_llm_titles():
             f"Return ONLY valid JSON: {{\"titles\": [ {{\"title\": \"...\", \"archetype\": \"...\", \"archetype_label\": \"...\", \"explanation\": \"...\", \"thumbnail_concept\": {{\"layout\": \"...\", \"focal_element\": \"...\", \"contrast_colors\": \"...\", \"text_overlay\": \"...\"}} }} ]}}"
         )
         if gemini_key:
-            try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key={gemini_key}"
-                req_data = {
-                    "contents": [{"parts": [{"text": system_prompt}]}],
-                    "generationConfig": {"response_mime_type": "application/json"}
-                }
-                req = urllib.request.Request(url, data=json.dumps(req_data).encode("utf-8"),
-                                             headers={"Content-Type": "application/json"}, method="POST")
-                with urllib.request.urlopen(req, timeout=10) as resp:
-                    res_json = json.loads(resp.read().decode("utf-8"))
-                    text_content = res_json["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = json.loads(text_content)
-                    if "titles" in parsed and isinstance(parsed["titles"], list) and parsed["titles"]:
-                        return jsonify(parsed)
-            except Exception as e:
-                print(f"[LLM] Gemini API call fallback: {e}")
+            parsed = _call_gemini_json(
+                f"Generate 5 punchy, high-CTR YouTube titles + thumbnail briefs for topic: {main_topic}.",
+                system_instruction=system_prompt
+            )
+            if isinstance(parsed, dict) and isinstance(parsed.get("titles"), list) and parsed["titles"]:
+                parsed["powered_by"] = "gemini"
+                return jsonify(parsed)
 
-        elif openai_key:
+        if openai_key:
             try:
                 url = "https://api.openai.com/v1/chat/completions"
                 req_data = {
@@ -1342,6 +1379,7 @@ def generate_llm_titles():
                     res_json = json.loads(resp.read().decode("utf-8"))
                     parsed = json.loads(res_json["choices"][0]["message"]["content"])
                     if "titles" in parsed and isinstance(parsed["titles"], list) and parsed["titles"]:
+                        parsed["powered_by"] = "openai"
                         return jsonify(parsed)
             except Exception as e:
                 print(f"[LLM] OpenAI API call fallback: {e}")
@@ -1373,7 +1411,8 @@ def generate_llm_titles():
     return jsonify({
         "titles": structured_results,
         "archetype": archetype,
-        "main_topic": main_topic
+        "main_topic": main_topic,
+        "powered_by": "builtin"
     })
 
 
@@ -2368,18 +2407,20 @@ def cron_poll_channels_fallback():
 _WEBHOOK_SETTINGS_FILE = os.path.join(os.path.dirname(__file__), "settings.json")
 
 def load_webhook_settings() -> dict:
-    """Load user webhook configuration."""
+    """Load persisted user settings (webhooks + optional AI preferences)."""
     default_cfg = {
         "webhook_url": "",
         "platform": "discord",  # 'discord' | 'slack'
         "min_vrpi": 2.5,
-        "enabled": False
+        "enabled": False,
+        "gemini_api_key": "",
+        "gemini_model": "gemini-3.5-flash-lite",
     }
     if os.path.exists(_WEBHOOK_SETTINGS_FILE):
         try:
             with open(_WEBHOOK_SETTINGS_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return { **default_cfg, **data }
+                return {**default_cfg, **data}
         except Exception:
             pass
     return default_cfg
@@ -2444,21 +2485,362 @@ def dispatch_outlier_alert(video_data: dict, channel_data: dict, vrpi_score: flo
 
 @app.route("/api/settings/get-webhook", methods=["GET"])
 def get_webhook_config():
-    """Return stored webhook settings."""
-    return jsonify(load_webhook_settings())
+    """Return stored webhook settings without exposing secret API keys."""
+    cfg = load_webhook_settings()
+    safe_cfg = {k: v for k, v in cfg.items() if k != "gemini_api_key"}
+    return jsonify(safe_cfg)
 
 @app.route("/api/settings/save-webhook", methods=["POST"])
 def save_webhook_config():
-    """Save webhook settings."""
+    """Save webhook settings while preserving stored AI settings."""
     body = request.get_json(silent=True) or {}
+    existing = load_webhook_settings()
     cfg = {
+        **existing,
         "webhook_url": body.get("webhook_url", "").strip(),
         "platform": body.get("platform", "discord").strip(),
         "min_vrpi": float(body.get("min_vrpi", 2.5)),
         "enabled": bool(body.get("enabled", False))
     }
     save_webhook_settings(cfg)
-    return jsonify({"success": True, "settings": cfg})
+    safe_cfg = {k: v for k, v in cfg.items() if k != "gemini_api_key"}
+    return jsonify({"success": True, "settings": safe_cfg})
+
+
+# ── Gemini AI Configuration & Creator Co-Pilot Endpoints ──────────────────────
+
+_ALLOWED_GEMINI_MODELS = [
+    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite (Fastest · Free Tier)"},
+    {"id": "gemini-4-hydrogen", "label": "Gemini 4 Hydrogen (Deeper Strategy)"},
+]
+_ALLOWED_GEMINI_IDS = {m["id"] for m in _ALLOWED_GEMINI_MODELS}
+
+
+def _mask_secret(secret: str) -> str:
+    s = (secret or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 8:
+        return s[:2] + "..." + s[-2:]
+    return s[:4] + "..." + s[-4:]
+
+
+def _get_gemini_config():
+    """Return (api_key, source, model) checking environment before settings.json."""
+    cfg = load_webhook_settings()
+    model = cfg.get("gemini_model", "gemini-3.5-flash-lite")
+    if model not in _ALLOWED_GEMINI_IDS:
+        model = "gemini-3.5-flash-lite"
+
+    env_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key, "env", model
+
+    saved_key = str(cfg.get("gemini_api_key", "") or "").strip()
+    if saved_key:
+        return saved_key, "settings", model
+
+    return "", "none", model
+
+
+def _build_ai_status_payload():
+    key, source, model = _get_gemini_config()
+    return {
+        "configured": bool(key),
+        "source": source,
+        "masked_key": _mask_secret(key) if key else "",
+        "model": model,
+        "models": _ALLOWED_GEMINI_MODELS,
+    }
+
+
+def _call_gemini_json(prompt: str, system_instruction: str = "", model: str = None, api_key: str = None):
+    """Call Gemini Interactions API via google-genai SDK and parse JSON output."""
+    cfg_key, _, cfg_model = _get_gemini_config()
+    key = (api_key or cfg_key or "").strip()
+    if not key:
+        return None
+    selected_model = model if model in _ALLOWED_GEMINI_IDS else cfg_model
+    try:
+        from google import genai
+        client = genai.Client(api_key=key)
+        kwargs = {
+            "model": selected_model,
+            "input": prompt,
+            "store": False,
+        }
+        if system_instruction:
+            kwargs["system_instruction"] = system_instruction
+        interaction = client.interactions.create(**kwargs)
+        raw = (getattr(interaction, "output_text", None) or "").strip()
+        if not raw:
+            return None
+        if raw.startswith("```"):
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.IGNORECASE | re.DOTALL).strip()
+        match = re.search(r"(\{[\s\S]*\}|\[[\s\S]*\])", raw)
+        if match:
+            raw = match.group(1)
+        return json.loads(raw)
+    except Exception as ex:
+        print(f"[Gemini] API fallback: {ex}")
+        return None
+
+
+@app.route("/api/settings/ai", methods=["GET", "POST"])
+def ai_settings():
+    """Get or update optional Gemini AI key & model preference without exposing raw keys."""
+    if request.method == "GET":
+        return jsonify(_build_ai_status_payload())
+
+    body = request.get_json(silent=True) or {}
+    existing = load_webhook_settings()
+    model = str(body.get("model", existing.get("gemini_model", "gemini-3.5-flash-lite"))).strip()
+    if model in _ALLOWED_GEMINI_IDS:
+        existing["gemini_model"] = model
+
+    if body.get("clear_key"):
+        existing["gemini_api_key"] = ""
+    elif body.get("api_key") is not None:
+        new_key = str(body.get("api_key", "")).strip()
+        if new_key:
+            existing["gemini_api_key"] = new_key
+
+    save_webhook_settings(existing)
+    return jsonify({"success": True, **_build_ai_status_payload()})
+
+
+@app.route("/api/settings/ai/test", methods=["POST"])
+def test_ai_settings():
+    """Validate a provided or saved Gemini API key against Gemini Interactions API."""
+    body = request.get_json(silent=True) or {}
+    cfg_key, _, cfg_model = _get_gemini_config()
+    key = str(body.get("api_key", "") or "").strip() or cfg_key
+    model = str(body.get("model", "") or cfg_model).strip()
+    if model not in _ALLOWED_GEMINI_IDS:
+        model = "gemini-3.5-flash-lite"
+
+    if not key:
+        return jsonify({"success": False, "error": "Enter a Gemini API key first."}), 400
+
+    try:
+        from google import genai
+        client = genai.Client(api_key=key)
+        interaction = client.interactions.create(
+            model=model,
+            input='Reply with valid JSON only: {"ok": true}',
+            store=False,
+        )
+        txt = (getattr(interaction, "output_text", None) or "").strip()
+        return jsonify({
+            "success": True,
+            "model": model,
+            "message": f"Connected cleanly to {model}!",
+            "sample": txt[:80]
+        })
+    except Exception as ex:
+        err_msg = str(ex)
+        if len(err_msg) > 180:
+            err_msg = err_msg[:180] + "..."
+        return jsonify({"success": False, "error": f"Connection failed: {err_msg}"}), 502
+
+
+def _builtin_video_blueprint(topic: str, title: str, fmt: str, channel_name: str) -> dict:
+    clean_topic = (topic or title or "Your Next Video").strip()
+    title_seed = (title or clean_topic).strip()
+    ch_label = (channel_name or "your channel").strip()
+
+    if fmt == "short":
+        titles = [
+            f"The 60-Second {clean_topic} Mistake Almost Everyone Makes",
+            f"Stop Doing {clean_topic} the Slow Way (Try This)",
+            f"How {clean_topic} Actually Works in 45 Seconds",
+        ]
+        hook_script = (
+            f"\"If you're still struggling with {clean_topic}, watch what happens in the next "
+            f"10 seconds — this one change cuts the guesswork in half.\""
+        )
+        outline = [
+            {"timestamp": "0:00–0:05", "beat": "Pattern-Interrupt Visual Hook", "notes": f"Show the finished {clean_topic} payoff first, then freeze-frame the common mistake."},
+            {"timestamp": "0:05–0:25", "beat": "The Pain vs Fix", "notes": f"Contrast the wrong approach side-by-side with the clean 1-step {clean_topic} fix."},
+            {"timestamp": "0:25–0:48", "beat": "Live Speed-Run Proof", "notes": "Deliver one concrete before/after metric or result with tight captions."},
+            {"timestamp": "0:48–0:58", "beat": "Loop & Comment Bait", "notes": f"Ask viewers which part of {clean_topic} trips them up most before looping cleanly."},
+        ]
+        overlay = "1 FIX"
+    elif fmt == "story":
+        titles = [
+            f"I Tested Every {clean_topic} Method So You Don't Have To",
+            f"What Nobody Tells Beginners About {clean_topic}",
+            f"Why Most {clean_topic} Projects Fail (And How I Fixed Mine)",
+        ]
+        hook_script = (
+            f"\"Most creators treat {clean_topic} as an afterthought — until I tracked what happened "
+            f"when I rebuilt my whole approach from zero for {ch_label}.\""
+        )
+        outline = [
+            {"timestamp": "0:00–0:25", "beat": "Stakes & Tension Hook", "notes": f"Open in the middle of the {clean_topic} challenge without a slow channel intro."},
+            {"timestamp": "0:25–2:00", "beat": "The Hypothesis & Setup", "notes": "Show the 2–3 constraints clearly so the viewer roots for a real outcome."},
+            {"timestamp": "2:00–5:30", "beat": "Rising Complications", "notes": f"Reveal the unexpected bottleneck in {clean_topic} and test the turning-point fix."},
+            {"timestamp": "5:30–7:30", "beat": "Payoff & Playbook", "notes": "Share exact numbers, lessons, and the 1 rule viewers can copy today."},
+        ]
+        overlay = "TESTED"
+    else:
+        titles = [
+            f"How to Master {clean_topic} Without Rookie Mistakes",
+            f"{clean_topic} Explained: The Complete Practical Workflow",
+            f"5 {clean_topic} Rules Every Creator Learns Too Late",
+        ]
+        if title and title.lower() != clean_topic.lower() and title_seed not in titles:
+            titles[0] = title_seed
+        hook_script = (
+            f"\"By the end of this video, you'll know the exact {clean_topic} workflow I use every time — "
+            f"starting with the single mistake that wastes hours for beginners.\""
+        )
+        outline = [
+            {"timestamp": "0:00–0:25", "beat": "Outcome-First Hook", "notes": f"Show the finished {clean_topic} result on screen in second 1 and state who this saves time for."},
+            {"timestamp": "0:25–2:00", "beat": "Core Foundation", "notes": f"Cover the #1 setup rule in {clean_topic} visually rather than lecturing over slides."},
+            {"timestamp": "2:00–5:00", "beat": "Step-by-Step Build & Gotchas", "notes": "Walk through 3 concise steps, calling out one common pitfall at each step."},
+            {"timestamp": "5:00–7:00", "beat": "Real Example & Next Watch", "notes": "Verify the result in real time and bridge cleanly to a related follow-up video."},
+        ]
+        overlay = clean_topic.upper()[:14]
+
+    raw_tags = [clean_topic, f"{clean_topic} tutorial", f"{clean_topic} tips", f"how to {clean_topic}", "beginner guide", fmt]
+    tags = [t for t in dict.fromkeys(x.strip().lower() for x in raw_tags if x.strip())][:6]
+
+    return {
+        "powered_by": "builtin",
+        "topic": clean_topic,
+        "format": fmt,
+        "titles": titles[:3],
+        "hook_script": hook_script,
+        "thumbnail_brief": {
+            "visual_scene": f"Tight 16:9 close-up of the main {clean_topic} before/after contrast with clean uncluttered background.",
+            "overlay_text": overlay or "STEP BY STEP",
+            "color_contrast": "Dark charcoal backdrop (#0f1116) with warm vermilion red callout and crisp white sans text.",
+        },
+        "outline": outline,
+        "seo_pack": {
+            "description_opener": f"Learn {clean_topic} step by step without the common beginner traps. In this video we break down the exact workflow, real examples, and quick wins you can apply immediately.",
+            "tags": tags,
+        },
+    }
+
+
+@app.route("/api/ai/video-blueprint", methods=["POST"])
+def api_ai_video_blueprint():
+    """Generate a creator-ready video blueprint (titles, 15s hook, thumbnail brief, outline, SEO)."""
+    body = request.get_json(silent=True) or {}
+    topic = str(body.get("topic", "")).strip()
+    title = str(body.get("title", "")).strip()
+    fmt = str(body.get("format", "tutorial")).strip().lower()
+    if fmt not in ("tutorial", "story", "short"):
+        fmt = "tutorial"
+    channel_name = str(body.get("channel_name", "")).strip()
+    examples = body.get("niche_examples") or []
+    examples_str = ", ".join(str(x) for x in examples[:5] if x)
+
+    if not topic and not title:
+        topic = "Your Channel Niche"
+
+    prompt = (
+        f"Create a concise, practical YouTube production blueprint.\n"
+        f"Topic: {topic}\n"
+        f"Working Title: {title or 'None'}\n"
+        f"Format: {fmt} ({'<=60s YouTube Short' if fmt == 'short' else 'Story/Challenge' if fmt == 'story' else 'Practical Tutorial'})\n"
+        f"Creator Channel: {channel_name or 'Growing creator'}\n"
+        f"Reference competitor titles in niche: {examples_str or 'None provided'}\n\n"
+        f"Return ONLY valid JSON matching this schema:\n"
+        f'{{"titles": ["t1", "t2", "t3"], "hook_script": "15-second spoken intro script", '
+        f'"thumbnail_brief": {{"visual_scene": "...", "overlay_text": "2-3 words MAX", "color_contrast": "..."}}, '
+        f'"outline": [{{"timestamp": "0:00-0:20", "beat": "...", "notes": "..."}}], '
+        f'"seo_pack": {{"description_opener": "...", "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"]}}}}'
+    )
+    sys_inst = (
+        "You are a sharp, plain-spoken YouTube creative director helping creators make high-retention videos. "
+        "Avoid buzzwords and fluff. Keep titles under 62 chars and overlay text 2-3 words max."
+    )
+    ai_data = _call_gemini_json(prompt, system_instruction=sys_inst)
+    if isinstance(ai_data, dict) and isinstance(ai_data.get("titles"), list) and ai_data.get("hook_script") and isinstance(ai_data.get("outline"), list):
+        return jsonify({
+            "powered_by": "gemini",
+            "topic": topic or title,
+            "format": fmt,
+            "titles": [str(t) for t in ai_data["titles"][:3]],
+            "hook_script": str(ai_data.get("hook_script", "")),
+            "thumbnail_brief": ai_data.get("thumbnail_brief") or {},
+            "outline": ai_data.get("outline", [])[:6],
+            "seo_pack": ai_data.get("seo_pack") or {"description_opener": "", "tags": []},
+        })
+
+    return jsonify(_builtin_video_blueprint(topic, title, fmt, channel_name))
+
+
+def _builtin_channel_coach(channel_name: str, subs: str, top_topics: list, breakout_titles: list) -> dict:
+    ch = (channel_name or "Your Channel").strip()
+    t1 = str(top_topics[0]).strip().title() if len(top_topics) > 0 and top_topics[0] else "Beginner Mistake Fix"
+    t2 = str(top_topics[1]).strip().title() if len(top_topics) > 1 and top_topics[1] else "Step-by-Step Workflow"
+    t3 = str(top_topics[2]).strip().title() if len(top_topics) > 2 and top_topics[2] else "Quick 60s Tip"
+    brk = str(breakout_titles[0]).strip() if breakout_titles else ""
+    brk_short = (brk[:56].rsplit(" ", 1)[0] + "…") if len(brk) > 58 else brk
+
+    recs = [
+        {
+            "title": f"Why Beginners Get {t1} Wrong (And the 3-Minute Fix)",
+            "topic": t1,
+            "format": "tutorial",
+            "why_now": f"Strong demand around {t1} gives {ch} a clean entry point without competing head-on with massive channels.",
+            "first_line_hook": f"\"Most people blame their tools for {t1} issues — here is the tiny setup change that actually fixes it.\""
+        },
+        {
+            "title": f"I Rebuilt {t2} From Scratch: Honest Results",
+            "topic": t2,
+            "format": "story",
+            "why_now": (f"Complements recent niche interest around \"{brk_short}\" while showcasing your own hands-on proof." if brk_short else f"Proof-driven {t2} videos build trust fast for growing channels."),
+            "first_line_hook": f"\"Instead of another generic {t2} walkthrough, I put the whole method to a real test today.\""
+        },
+        {
+            "title": f"1 {t3} Trick That Saves Hours (60s Breakdown)",
+            "topic": t3,
+            "format": "short",
+            "why_now": f"Fast Shorts on {t3} bring fresh viewers into your top-of-funnel who later binge your longer uploads.",
+            "first_line_hook": f"\"Stop doing {t3} manually — watch this 10-second shortcut.\""
+        },
+    ]
+    return {
+        "powered_by": "builtin",
+        "headline": f"3 Next-Upload Moves for {ch}" + (f" ({subs} subs)" if subs else ""),
+        "recommendations": recs,
+    }
+
+
+@app.route("/api/ai/channel-coach", methods=["POST"])
+def api_ai_channel_coach():
+    """Recommend 3 tailored next video moves for the user's channel."""
+    body = request.get_json(silent=True) or {}
+    channel_name = str(body.get("channel_name", "Your Channel")).strip()
+    subs = str(body.get("subscribers", "")).strip()
+    typical_views = body.get("typical_views", 0)
+    top_topics = [str(x) for x in (body.get("top_topics") or [])[:6] if x]
+    breakout_titles = [str(x) for x in (body.get("breakout_titles") or [])[:5] if x]
+    goal = str(body.get("goal", "Grow views and subscribers consistently")).strip()
+
+    prompt = (
+        f"You are coaching YouTube creator '{channel_name}' ({subs or 'new channel'}, typical views ~{typical_views}).\n"
+        f"Goal: {goal}\n"
+        f"Best niche/gap topics right now: {', '.join(top_topics) or 'None yet (brand new channel)'}\n"
+        f"Recent competitor breakouts: {' | '.join(breakout_titles) or 'None yet'}\n\n"
+        f"Recommend 3 concrete next videos (1 tutorial, 1 story/comparison, 1 Short). "
+        f"Return ONLY valid JSON: {{\"headline\": \"...\", \"recommendations\": [{{\"title\": \"...\", \"topic\": \"...\", \"format\": \"tutorial|story|short\", \"why_now\": \"1 concise sentence\", \"first_line_hook\": \"1 spoken sentence\"}}]}}"
+    )
+    sys_inst = "You give pragmatic, plain-English YouTube strategy advice for solo creators. Keep everything concise and actionable."
+    ai_data = _call_gemini_json(prompt, system_instruction=sys_inst)
+    if isinstance(ai_data, dict) and isinstance(ai_data.get("recommendations"), list) and ai_data["recommendations"]:
+        return jsonify({
+            "powered_by": "gemini",
+            "headline": str(ai_data.get("headline") or f"3 Recommended Moves for {channel_name}"),
+            "recommendations": ai_data["recommendations"][:3],
+        })
+
+    return jsonify(_builtin_channel_coach(channel_name, subs, top_topics, breakout_titles))
 
 @app.route("/api/settings/test-webhook", methods=["POST"])
 def test_webhook_alert():

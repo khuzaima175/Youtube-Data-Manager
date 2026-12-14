@@ -1,6 +1,6 @@
-# ⚡ YT Tracker — YouTube Competitive Intelligence & Growth Studio (v5.0)
+# 🎬 YT Tracker — Creator Intelligence Studio
 
-A production-grade, full-spectrum competitive intelligence platform and creator workflow suite for YouTube creators. Built with a calm, disciplined **Linear / Raycast-grade dark workspace aesthetic** (`#0b0c0e` dark surfaces, desaturated indigo `#6672f5` accent, tabular typography, Lucide vector icons), a modular **Flask & Vanilla ES6+ JS** architecture, cloud PostgreSQL persistence via **Supabase** with `pgvector` & `HNSW` indexing, and a **Hybrid Discovery Engine** combining zero-quota Google WebSub push feeds with an automated polling fallback.
+A competitive intelligence platform and creative workflow suite for YouTube creators. Built with a **Warm Obsidian & Studio Vermilion** cinema-editorial interface (`#08080a` dark surfaces, `#ff3b30` vermilion accent, `Instrument Serif` + `Plus Jakarta Sans` + tabular `JetBrains Mono` typography, Lucide vector icons, View Transitions, and scroll-reveal motion), a modular **Flask & Vanilla ES6+ JS** architecture, cloud PostgreSQL persistence via **Supabase** (`pgvector` & `HNSW` indexing), optional **Google Gemini AI** co-pilot (`google-genai` SDK), and a hybrid discovery engine combining Google WebSub push feeds with automated polling fallback.
 
 ---
 
@@ -21,16 +21,16 @@ graph TD
     I -->|2h >= 3.5x · 24h >= 2.5x · 7d >= 2.0x| J[Discord & Slack Webhooks]
     D -->|FastEmbed: all-MiniLM-L6-v2| K[(Supabase HNSW pgvector: m=16, ef=64)]
     K -->|Cosine Distance Clustering| L[Semantic Topic Radar & Opportunity Matrix]
-    L -->|Blue Ocean & Bühlmann Credibility K=15| M[Next Best Action Engine]
-    M -->|5 Viral Packaging Archetypes| N[Creator Studio & Title Lab]
-    N -->|AbortController Request Cancellation| O[Mobile Feed Simulator: 120px & 50-Char Fold]
+    L -->|Blue Ocean & Bühlmann Credibility K=15| M[Next Best Action & AI Channel Coach]
+    M -->|Optional Gemini AI or Built-In Mode| N[Creator Studio: Sculptor, Video Blueprint & Pipeline]
+    N -->|AbortController Request Cancellation| O[Mobile Feed Simulator: 50-Char Fold & SEO Pack]
 ```
 
 ---
 
-## 🧠 Advanced Recommendation System & Opportunity Discovery
+## 🧠 Recommendation System & Opportunity Discovery
 
-YT Tracker features a state-of-the-art recommendation system built specifically for YouTube creators. Rather than relying on simple view counts or vanity metrics, the engine employs statistical modeling, vector similarity clustering, and competitive whitespace analysis to guide creator decisions.
+YT Tracker includes a recommendation system designed for YouTube creators using statistical modeling, vector similarity clustering, and market whitespace analysis.
 
 ### 1. The 2×2 Market Saturation Matrix
 Every detected topic cluster across the competitor landscape is classified into one of four dynamic market quadrants:
@@ -202,15 +202,31 @@ $$\text{VRPI} = \text{Raw VRPI} \cdot \text{Age Decay Factor}$$
 
 ---
 
-## 🎨 Linear / Raycast-Grade Design System
+## ✨ Studio Edition Workspace & AI Co-Pilot
+
+- **4-Screen Creator Flow (`Overview` → `Competitors` → `Ideas` → `Studio`)**:
+  - **Overview**: Hero studio command center with custom architectural backdrop parallax, honest KPIs (no fabricated numbers), recent upload performance trajectory chart, **Smart Next Move**, and **"Ask AI Coach"** (`POST /api/ai/channel-coach`) for 3 tailored next-upload recommendations.
+  - **Competitors**: Unified YouTube search & instant autocomplete with **Niche Starter Chips** (`Tech & Coding`, `CAD & Engineering`, `Gaming`, `Personal Finance`, `Video Editing`, `Fitness`), focus-preserving table filtering, cohort summary cards, floating Compare Dock, and **Channel Deep Dive** (16:9 visual video cards, Shorts classification, upload timing forensics, and activity heatmap).
+  - **Ideas**: Plain-English opportunity cards categorized into **Untapped Gems**, **Proven Hits**, and **Rising Now**, complete with clickable reference video thumbnails, collapsible **Competition Heat Matrix**, and 1-click jumps to **Craft Title →** or **Blueprint**.
+  - **Studio (`Title Sculptor` | `Video Blueprint` | `My Pipeline`)**:
+    - **Title Sculptor**: Live 0–100 scoring across Length, Niche Fit, Curiosity Hook, and Clarity plus real-time 50-character mobile browse preview.
+    - **1-Click Video Blueprint (`POST /api/ai/video-blueprint`)**: Generates 3 high-CTR title options, a 15-second spoken intro hook, thumbnail visual brief, timestamped retention chapter outline (Long-Form Tutorial, Story/Challenge, or YouTube Short ≤ 60s), and SEO description/tags.
+    - **My Pipeline**: Visual production board (`Ideas` → `Production` → `Scheduled` → `Published`) with quick-add support.
+- **Optional Free-Tier Google Gemini AI (`Settings → Gemini AI`)**:
+  - Powered by the official `google-genai` SDK (`Interactions API`) supporting `gemini-3.5-flash-lite` (fast free-tier default) and `gemini-4-hydrogen`.
+  - Paste a free key from Google AI Studio inside **Settings** (or set `GEMINI_API_KEY` in `.env`) and verify with **Save & Test Connection**. Everything continues working seamlessly in built-in template mode without a key.
+- **Dynamic Motion & Accessibility**: Top scroll progress bar, `document.startViewTransition` page transitions, IntersectionObserver reveal cards, progressive `.scroll-fill-text` illumination, pointer spotlight cards, spring-animated modals, and full `prefers-reduced-motion` + mobile (`390px`) support.
+
+---
+
+## 🎨 Interface & Design System
 
 - **4-Tier Progressive Disclosure**:
-  - **L0 (Numbers)**: Tabular figures (`1.2K`, `4.5%`, `↑ 4%`) with no visual clutter.
-  - **L1 (Tooltips)**: Fast 120ms hover & focus tooltips on all `[data-tip]` metrics with `"Learn more →"` triggers.
+  - **L0 (Numbers)**: Tabular figures (`1.2K`, `4.5%`, `↑ 4%`) with zero visual clutter.
+  - **L1 (Tooltips)**: Fast 120ms hover & focus tooltips on `[data-tip]` metrics with `"Learn more →"` triggers.
   - **L2 (Detail Sheets)**: Slide-out drawer displaying exact mathematical formulas, interpretation guides, and tactical next steps.
-  - **L3 (Deep Dive)**: Dedicated full-screen forensics view with 90-day upload pulse, split-pane right-rail inspection (`.dd-split-layout`), and topic moats.
-- **Data Honesty**: Renders clean em-dashes (`—`) or `< 1%` when data is insufficient; never emits false zeros.
-- **Disciplined Tone**: Zero exclamation marks in copy, tooltips, or toast notifications.
+  - **L3 (Deep Dive)**: Full-viewport channel forensics inspector with 16:9 video cards, timing forensics heatmap, and topic overlap.
+- **Data Honesty**: Renders clean em-dashes (`—`) when snapshot history isn't available yet; never invents synthetic trends or niche shares.
 
 ---
 
@@ -218,11 +234,10 @@ $$\text{VRPI} = \text{Raw VRPI} \cdot \text{Age Decay Factor}$$
 
 ```text
 Youtube-Data-Manager/
-├── server.py                   # Flask backend, Hybrid WebSub + Polling discovery, FastEmbed & Outlier Radar
-├── requirements.txt            # Python dependencies (flask, supabase, fastembed, redis, etc.)
+├── server.py                   # Flask backend, Hybrid WebSub + Polling, Gemini AI Co-Pilot & Outlier Radar
+├── requirements.txt            # Python dependencies (flask, supabase, fastembed, google-genai, etc.)
 ├── Procfile                    # Production deployment configuration (Gunicorn)
-├── settings.json               # Outlier Radar webhook configuration
-├── test_phase1_6.py            # Automated test suite (16/16 backend tests passing)
+├── test_phase1_6.py            # Automated backend & AI invariant test suite (22/22 passing)
 │
 ├── scripts/
 │   ├── migration_v4_schema.sql # PostgreSQL schema (HNSW vector index, partitions, 168h view, RPC)
@@ -230,43 +245,45 @@ Youtube-Data-Manager/
 │   └── schema_v2.sql           # Baseline relational schema
 │
 ├── static/
-│   ├── index.html              # Core application DOM shell (2-Pane Layout + Mobile Nav)
+│   ├── index.html              # Studio shell (Sidebar + Mobile Nav + Modals + Compare Dock)
 │   ├── style.css               # Master stylesheet aggregator (@import)
+│   ├── img/                    # Generated 16:9 cinema-editorial studio backdrops
 │   │
 │   ├── css/                    # Modular Style System
-│   │   ├── variables.css       # Design tokens (Surfaces, borders, text, single accent)
+│   │   ├── variables.css       # Warm Obsidian & Studio Vermilion design tokens
+│   │   ├── studio-overhaul.css # Cinema hero parallax, scroll reveals, glass modals & unified controls
 │   │   ├── base.css            # Layout resets, sidebar skeleton, typography
 │   │   ├── ui.css              # Primitives: context menu, tooltips, sheets, mobile nav
-│   │   ├── dashboard.css       # Executive KPIs, Chart.js wrap, activity feeds
-│   │   ├── deep-dive.css       # Forensics inspector overlay, split-pane & pulse charts
-│   │   ├── studio.css          # Title Lab, Mobile Simulator, Synthesizer modal, Kanban
-│   │   ├── modals.css          # Command palette, Settings, Glossary modal
+│   │   ├── dashboard.css       # Executive KPIs, Chart.js wrap, heat matrix
+│   │   ├── deep-dive.css       # Forensics inspector overlay & pulse charts
+│   │   ├── studio.css          # Title Sculptor, Mobile Simulator, Synthesizer modal, Kanban
+│   │   ├── modals.css          # Command palette, Settings, AI Coach, Glossary modal
 │   │   └── print.css           # @media print rules for PDF export
 │   │
 │   └── js/                     # Modular JavaScript Engine
 │       ├── ui/
-│       │   ├── format.js       # Single source of truth for numbers, deltas & dates
+│       │   ├── format.js       # Numbers, deltas & date formatting
 │       │   ├── tooltip.js      # Singleton L1 hover/focus tooltip engine
 │       │   ├── sheet.js        # Singleton L2 slide-out detail drawer
 │       │   ├── glossary-modal.js # Searchable metric glossary reference modal (?)
-│       │   ├── menu.js         # Singleton context dropdown menu (⋯)
+│       │   ├── menu.js         # Singleton context dropdown menu
 │       │   ├── countup.js      # 60fps hardware-accelerated KPI tickers
-│       │   └── reveal.js       # Single-fire IntersectionObserver viewport reveal
+│       │   └── reveal.js       # Scroll progress, hero parallax, text fill & reveal observer
 │       │
 │       ├── data/
-│       │   └── glossary.js     # Comprehensive data dictionary with 30+ definitions
+│       │   └── glossary.js     # Metric data dictionary (30+ definitions)
 │       │
-│       ├── state.js            # DeepReactiveStore (WeakMap Proxy + rAF Batching)
-│       ├── dashboard.js        # Overview KPI grid, trajectory chart, next step card
-│       ├── channels.js         # Competitor benchmark table & VRPI drops activity feed
-│       ├── nlp-topics.js       # Topic radar, VRPI math, Bühlmann K=15 shrinkage, Blue Ocean scoring
-│       ├── studio.js           # Title Lab scorer, AbortController, Mobile Simulator, Kanban
-│       ├── deep-dive.js        # Channel forensics inspector modal & split-pane layout
+│       ├── state.js            # DeepReactiveStore (WeakMap Proxy + rAF), ytThumb & pipeline state
+│       ├── dashboard.js        # Overview KPIs, trajectory chart, Next Move & AI Channel Coach
+│       ├── channels.js         # Competitor benchmark, Niche Starters & 16:9 competitor releases
+│       ├── nlp-topics.js       # Ideas engine, Bühlmann K=15 shrinkage, Blue Ocean & Heat Matrix
+│       ├── studio.js           # Title Sculptor, Video Blueprint Generator, AI Synthesizer & Pipeline
+│       ├── deep-dive.js        # Channel forensics modal, 16:9 videos & timing heatmap
 │       ├── timing.js           # Publication timing heatmap & timezone engine
-│       ├── api.js              # API client & quota accounting
-│       ├── settings-inbox.js   # Settings modal, Outlier Radar webhooks & alert inbox
+│       ├── api.js              # API client, cache hydration & Gemini AI / Co-Pilot requests
+│       ├── settings-inbox.js   # Studio Settings modal (Gemini AI, Workspace, Backup) & inbox
 │       ├── report-gamification.js # Report Center & export utilities
-│       └── main.js             # Routing, mobile navigation drawer, reactive event listeners
+│       └── main.js             # View Transitions routing, Command Palette, Compare Dock & shortcuts
 ```
 
 ---
@@ -274,15 +291,16 @@ Youtube-Data-Manager/
 ## 🛠️ Technology Stack
 
 - **Backend**: Python 3.9+ / Flask / Gunicorn
+- **Optional AI Co-Pilot**: Google Gemini via `google-genai` Interactions API (`gemini-3.5-flash-lite` / `gemini-4-hydrogen`) with structured JSON fallback
 - **Embeddings & NLP**: FastEmbed (`sentence-transformers/all-MiniLM-L6-v2`) on CPU
 - **Database & Vector Search**: Supabase (Cloud PostgreSQL) + `pgvector` HNSW Cosine Similarity Indexing (`m=16, ef=64`)
 - **Database Range Partitioning**: Native PostgreSQL partitioning by `recorded_at` (`video_snapshots_v4`)
-- **Frontend Architecture**: Vanilla HTML5, Modular CSS3 (Obsidian Dark Tokens, Linear Indigo `#6672f5`), Deep Reactive ES6+ Proxy Store (`WeakMap` + `requestAnimationFrame`)
+- **Frontend Architecture**: Vanilla HTML5, Modular CSS3 (Warm Obsidian `#08080a` + Studio Vermilion `#ff3b30`), Deep Reactive ES6+ Proxy Store (`WeakMap` + `requestAnimationFrame`), View Transitions API
 - **Real-Time Drop Discovery**: Hybrid Discovery Engine (Google WebSub push + automated `/api/cron/poll-channels-fallback` playlist poll)
-- **Quota Accounting**: Pacific Time Midnight Redis Ledger (`quota:spend:YYYY-MM-DD-PT`) with 85% Circuit Breaker
-- **Charting & Visualizations**: Chart.js 4.x (Linear curves, subtle gradient fills), SVG Sparklines
+- **Quota Accounting**: Pacific Time Midnight Ledger (`quota:spend:YYYY-MM-DD-PT`) with 85% Circuit Breaker
+- **Charting & Visualizations**: Chart.js 4.x, SVG Sparklines
 - **Icons**: Lucide Icons (vector SVG)
-- **Typography**: Inter (UI & Displays), JetBrains Mono (Tabular Numerals & Code)
+- **Typography**: `Instrument Serif` (display accent), `Plus Jakarta Sans` (UI & body), `JetBrains Mono` (tabular numerals & code)
 
 ---
 
@@ -312,19 +330,21 @@ Create a `.env` file in the project root:
 YOUTUBE_API_KEY=your_youtube_api_key_here
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_KEY=your_supabase_service_key_here
+GEMINI_API_KEY=optional_free_tier_gemini_key_from_ai_studio
 REDIS_URL=redis://localhost:6379/0
 FLASK_DEBUG=1
 PORT=5000
 ```
+*(You can also skip putting `GEMINI_API_KEY` in `.env` and paste a free key anytime inside **Settings → Gemini AI** in the UI.)*
 
 ### 3. Run Database Migrations
 In your Supabase SQL Editor, execute:
-1. [`scripts/migration_v4_schema.sql`](file:///g:/Important%20Projects/Youtube%20Data%20Manager/scripts/migration_v4_schema.sql) (HNSW vector indexing, `snapshot_schedule`, partitions, materialized views, RPC refresh procedure).
-2. [`scripts/migration_pgvector.sql`](file:///g:/Important%20Projects/Youtube%20Data%20Manager/scripts/migration_pgvector.sql) (HNSW cosine similarity index on video embeddings).
+1. [`scripts/migration_v4_schema.sql`](scripts/migration_v4_schema.sql) (HNSW vector indexing, `snapshot_schedule`, partitions, materialized views, RPC refresh procedure).
+2. [`scripts/migration_pgvector.sql`](scripts/migration_pgvector.sql) (HNSW cosine similarity index on video embeddings).
 
 ### 4. Run Automated Test Suite
 ```bash
-python test_phase1_6.py
+python -m pytest -v
 ```
 
 ### 5. Run Locally
@@ -340,12 +360,12 @@ Open your browser at **[http://localhost:5000](http://localhost:5000)**.
 | Shortcut | Action |
 | :--- | :--- |
 | <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd> | Open Command Palette |
-| <kbd>/</kbd> | Focus Channel Search |
-| <kbd>?</kbd> | Open Metric Glossary & Help Modal |
+| <kbd>/</kbd> | Switch to Channel Search |
+| <kbd>?</kbd> | Open Metric Glossary & Shortcuts |
 | <kbd>1</kbd> | Switch to Overview |
 | <kbd>2</kbd> | Switch to Competitors |
-| <kbd>3</kbd> | Switch to Topic Radar |
-| <kbd>4</kbd> | Switch to Creator Studio |
+| <kbd>3</kbd> | Switch to Ideas |
+| <kbd>4</kbd> | Switch to Studio |
 | <kbd>R</kbd> | Refresh All Tracked Channels |
 | <kbd>Esc</kbd> | Close active modal, detail sheet, or menu |
 

@@ -15,7 +15,14 @@ const TOPIC_STOP = new Set(
     'should,will,from,but,not,no,yes,all,more,most,less,one,two,three,four,' +
     'five,six,seven,eight,nine,ten,i,me,he,she,they,them,us,our,his,her,its,' +
     'inside,here,now,then,when,which,who,every,where,about,into,over,after,' +
-    'before,much,many,some,other,back,also,only,very,well,still,down,up,out').split(',')
+    'before,much,many,some,other,back,also,only,very,well,still,down,up,out,' +
+    'entire,features,feature,angle,real,life,change,apply,default,everything,' +
+    'nothing,without,around,people,world,save,beat,win,lose,eat,turning,city,' +
+    'kids,illegal,closest,pounds,together,budget,compared,compare,restore,reset,' +
+    'really,actually,literally,finally,secret,secrets,mistakes,mistake,tips,tricks,' +
+    'easy,fast,simple,quick,free,right,wrong,want,need,know,think,keep,take,give,' +
+    'find,show,look,check,start,stop,try,tried,live,day,days,hours,hour,minutes,' +
+    'year,years,million,billion,dollar,dollars,2023,2024,2025,2026,2027').split(',')
 );
 
 function topicTokens(title) {
@@ -24,11 +31,13 @@ function topicTokens(title) {
   const words = title.toLowerCase()
     .replace(/[^\p{L}\p{N}\s+#]/gu, ' ')
     .split(/\s+/)
-    .filter(w => w.length > 2 && !TOPIC_STOP.has(w) && !customStops.has(w))
+    .filter(w => w.length >= 3 && !/^\d+$/.test(w) && !TOPIC_STOP.has(w) && !customStops.has(w))
     .map(w => (userPrefs?.topicAliases && userPrefs.topicAliases[w]) || TOPIC_ALIAS[w] || w);
   const tokens = [...words];
   for (let i = 0; i < words.length - 1; i++) {
-    tokens.push(words[i] + ' ' + words[i + 1]);
+    if (words[i] !== words[i + 1]) {
+      tokens.push(words[i] + ' ' + words[i + 1]);
+    }
   }
   return tokens;
 }
@@ -104,7 +113,7 @@ function buildTopicCache(force = false) {
   const cutOld = now - 365 * 864e5;
 
   allVids.forEach(v => {
-    const toks = cleanTokens(v.title || '');
+    const toks = [...new Set(cleanTokens(v.title || ''))];
     const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
     const eng = calcEngagementRate(v.like_count, v.comment_count, vc);
     const pub = new Date(v.published_at || v.date || 0).getTime();
@@ -133,7 +142,7 @@ function buildTopicCache(force = false) {
         topicMap.set(t, {
           topic: t, n: 0, totalViews: 0, totalEng: 0, engCount: 0,
           totalRpi: 0, totalVrpi: 0, breakoutCount: 0, supply14d: 0,
-          lastUsed: 0, recentViews: [], oldViews: [], channels: new Set()
+          lastUsed: 0, recentViews: [], oldViews: [], channels: new Set(), vids: []
         });
       }
       const s = topicMap.get(t);
@@ -146,15 +155,31 @@ function buildTopicCache(force = false) {
       if (eng !== null) { s.totalEng += eng; s.engCount++; }
       if (pub > s.lastUsed) s.lastUsed = pub;
       s.channels.add(v._chId);
+      s.vids.push(v);
       if (pub >= cutRecent) s.recentViews.push(vc);
       else if (pub >= cutOld) s.oldViews.push(vc);
     });
   });
 
+  // Deduplicate single words whose video membership matches a multi-word phrase
+  const membershipKey = arr => arr.map(v => v.id || v.video_id || v.title).sort().join('|');
+  const redundantUnigrams = new Set();
+  for (const [t, s] of topicMap) {
+    if (!t.includes(' ')) {
+      const k = membershipKey(s.vids);
+      for (const [p, ps] of topicMap) {
+        if (p.includes(' ') && p.split(' ').includes(t) && ps.n >= 2 && membershipKey(ps.vids) === k) {
+          redundantUnigrams.add(t);
+          break;
+        }
+      }
+    }
+  }
+
   const finalTopics = new Map();
   const minOccurrences = allVids.length > 25 ? 2 : 1;
   for (const [t, s] of topicMap) {
-    if (s.n < minOccurrences) continue;
+    if (s.n < minOccurrences || redundantUnigrams.has(t)) continue;
     const avgViews = s.n > 0 ? Math.round(s.totalViews / s.n) : 0;
     const avgEng = s.engCount > 0 ? parseFloat((s.totalEng / s.engCount).toFixed(1)) : null;
     const recentAvg = s.recentViews.length > 0 ? s.recentViews.reduce((a, b) => a + b, 0) / s.recentViews.length : 0;
@@ -200,6 +225,18 @@ function buildTopicCache(force = false) {
       if (chAvg > leadMax) { leadMax = chAvg; leadChannel = chId; }
     });
 
+    const examples = [...s.vids]
+      .sort((a, b) => (parseInt(b.view_count ?? b.views_raw ?? 0) || 0) - (parseInt(a.view_count ?? a.views_raw ?? 0) || 0))
+      .slice(0, 3)
+      .map(v => ({
+        id: v.id || v.video_id || '',
+        title: v.title || '',
+        thumb: v.thumb || v.thumbnail_url || '',
+        url: v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id || ''}`,
+        view_count: parseInt(v.view_count ?? v.views_raw ?? 0) || 0,
+        channelName: all.find(c => c.id === v._chId)?.name || ''
+      }));
+
     finalTopics.set(t, {
       topic: t, n: s.n, avgViews, avgEng, lastUsed: s.lastUsed,
       recentAvg: Math.round(recentAvg), oldAvg: Math.round(oldAvg),
@@ -213,7 +250,7 @@ function buildTopicCache(force = false) {
       supply14d,
       blueOceanScore,
       quadrant,
-      hotScore, momentum, channels: [...s.channels], leadChannel
+      hotScore, momentum, channels: [...s.channels], leadChannel, examples
     });
   }
 
@@ -416,7 +453,119 @@ function openTitleLabWithTopic(topic) {
 
 let radarSearchQuery = '';
 let radarFilterQuadrant = 'all';
-let radarDisplayLimit = 15;
+let radarDisplayLimit = 12;
+let radarShowMatrix = false;
+
+function toggleRadarMatrix() {
+  radarShowMatrix = !radarShowMatrix;
+  const panel = document.getElementById('radarMatrixPanel');
+  const btn = document.getElementById('radarMatrixToggleBtn');
+  if (panel) panel.style.display = radarShowMatrix ? 'block' : 'none';
+  if (btn) btn.textContent = radarShowMatrix ? 'Hide Competition Map' : 'Show Competition Map';
+}
+
+function _ideaBucket(t, primaryId) {
+  const myUploads = primaryId ? (_topicCache.perChannel.get(primaryId)?.get(t.topic)?.n || 0) : 0;
+  if (myUploads === 0 && t.quadrant === 'blue_ocean') return 'blue_ocean';
+  if (t.quadrant === 'red_ocean' || t.shrunkenRpi >= 1.2) return 'red_ocean';
+  return 'emerging';
+}
+
+function _renderRadarIdeasCards(primary) {
+  const allTopicsList = [..._topicCache.topics.values()];
+  let list = allTopicsList.filter(t => t.n >= 2);
+  if (radarSearchQuery) {
+    const q = radarSearchQuery.toLowerCase();
+    list = list.filter(t => t.topic.toLowerCase().includes(q));
+  }
+  if (radarFilterQuadrant !== 'all') {
+    list = list.filter(t => _ideaBucket(t, primary?.id) === radarFilterQuadrant);
+  }
+  list.sort((a, b) => (b.blueOceanScore || 0) - (a.blueOceanScore || 0) || (b.avgViews || 0) - (a.avgViews || 0));
+
+  const visible = list.slice(0, radarDisplayLimit);
+  if (!visible.length) {
+    return `
+      <div class="card" style="padding:36px;text-align:center;color:var(--text-3)">
+        No matching ideas in this filter. Try switching to All Ideas or refreshing competitor uploads.
+      </div>`;
+  }
+
+  return `
+    <div class="ideas-grid">
+      ${visible.map((t, i) => {
+        const myUploads = _topicCache.perChannel.get(primary?.id)?.get(t.topic)?.n || 0;
+        const bucket = _ideaBucket(t, primary?.id);
+        const creatorCount = (t.channels || []).length;
+
+        let badgeClass = 'rising', badgeLabel = 'Rising Now', rationale = '';
+        if (bucket === 'blue_ocean') {
+          badgeClass = 'gem';
+          badgeLabel = 'Untapped Gem';
+          rationale = `${creatorCount} creator${creatorCount === 1 ? ' averages' : 's average'} ${fmtN(t.avgViews)} views with low recent competition — and you have 0 videos on it yet.`;
+        } else if (bucket === 'red_ocean') {
+          badgeClass = 'proven';
+          badgeLabel = 'Proven Hit';
+          rationale = `Consistent viewer demand averaging ${fmtN(t.avgViews)} views across ${t.n} uploads from ${creatorCount} creator${creatorCount === 1 ? '' : 's'}.`;
+        } else {
+          badgeClass = 'rising';
+          badgeLabel = 'Rising Now';
+          rationale = `Early traction across ${t.n} video${t.n === 1 ? '' : 's'} (${fmtN(t.avgViews)} avg views) with room for a fresh angle.`;
+        }
+
+        const examples = (t.examples || []).slice(0, 2);
+
+        return `
+          <article class="card spot-card idea-card reveal-card" style="--i: ${i % 6}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+              <span class="idea-badge ${badgeClass}">${badgeLabel}</span>
+              <span class="mono" style="font-size:11.5px;color:var(--text-3)">${t.shrunkenRpi.toFixed(1)}× typical</span>
+            </div>
+
+            <div>
+              <h3 style="font-size:18px;font-weight:700;color:var(--text-1);letter-spacing:-0.02em;margin-bottom:6px">${capWords(t.topic)}</h3>
+              <p style="font-size:13px;color:var(--text-2);line-height:1.5">${rationale}</p>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:10px 12px;background:var(--surface-2);border:1px solid var(--border);border-radius:10px;font-size:12px">
+              <div><div style="font-size:10.5px;color:var(--text-3)">Avg Views</div><div class="mono" style="font-weight:600;color:var(--text-1)">${fmtN(t.avgViews)}</div></div>
+              <div><div style="font-size:10.5px;color:var(--text-3)">Creators</div><div class="mono" style="font-weight:600;color:var(--text-1)">${creatorCount} (${t.n} vids)</div></div>
+              <div><div style="font-size:10.5px;color:var(--text-3)">Your Videos</div><div class="mono" style="font-weight:600;color:${myUploads > 0 ? 'var(--text-1)' : 'var(--pos)'}">${myUploads > 0 ? myUploads : '0 (New)'}</div></div>
+            </div>
+
+            ${examples.length ? `
+              <div class="idea-examples">
+                ${examples.map(ex => `
+                  <a class="idea-ex-link" href="${esc(ex.url)}" target="_blank" rel="noopener">
+                    <div class="idea-ex-thumb"><img src="${esc(ytThumb(ex))}" alt="" onerror="ytThumbError(this, '${esc(ex.id)}')"></div>
+                    <div style="min-width:0;flex:1">
+                      <div style="font-size:11.5px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ex.title)}</div>
+                      <div class="mono" style="font-size:10.5px;color:var(--text-3)">${esc(ex.channelName)} · ${fmtN(ex.view_count)} views</div>
+                    </div>
+                  </a>`).join('')}
+              </div>` : ''}
+
+            <div style="display:flex;align-items:center;gap:8px;margin-top:auto;padding-top:6px">
+              <button type="button" class="btn btn-acc btn-sm" style="flex:1" onclick="openTitleLabWithTopic('${esc(t.topic)}')">
+                Craft Title →
+              </button>
+              <button type="button" class="btn btn-gh btn-sm" onclick="openBlueprintWithTopic('${esc(t.topic)}')" title="Generate full hook, outline & thumbnail brief">
+                Blueprint
+              </button>
+              <button type="button" class="btn btn-gh btn-sm" onclick="openAiTitleSynthesizer('${esc(t.topic)}')" title="Generate AI Angles">
+                <i data-lucide="sparkles" style="width:13px;height:13px"></i>
+              </button>
+            </div>
+          </article>`;
+      }).join('')}
+    </div>
+    ${list.length > radarDisplayLimit ? `
+      <div style="text-align:center;margin-top:20px">
+        <button type="button" class="btn btn-gh" onclick="radarDisplayLimit += 12; renderTopicRadarPage()">
+          Show More Ideas (${list.length - radarDisplayLimit} more)
+        </button>
+      </div>` : ''}`;
+}
 
 async function renderTopicRadarPage() {
   const el = document.getElementById('radarMain');
@@ -425,230 +574,94 @@ async function renderTopicRadarPage() {
   await fetchAll();
   const primary = all.find(c => c.is_primary) || all[0];
 
-  // Enrich all channels in background if needed
   all.forEach(c => {
-    if (!_enrichCache[c.id]) {
-      enrich(c.id).catch(() => {});
-    }
+    if (!_enrichCache[c.id]) enrich(c.id).catch(() => {});
   });
 
   buildTopicCache();
 
   if (!_topicCache.topics.size) {
     el.innerHTML = `
-      <div class="empty card rev in" style="padding:48px 24px;text-align:center;max-width:540px;margin:40px auto">
-        <div class="spin" style="width:32px;height:32px;margin:0 auto 16px;border-color:var(--accent) transparent transparent transparent"></div>
-        <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:8px">Analyzing Topic Intelligence</h3>
-        <p style="color:var(--text-3);font-size:13px;line-height:1.5">Extracting semantic tokens, view velocity, and field coverage across active channels…</p>
+      <div class="cinema-hero cinema-hero-compact">
+        <img class="cinema-hero-bg" src="static/img/radar-editorial-bg.jpg" alt="" />
+        <div class="cinema-hero-content">
+          <div class="cinema-kicker"><span class="live-dot"></span> Idea Discovery</div>
+          <h1 class="cinema-title">Ideas Worth <span class="serif-em">Making</span></h1>
+          <p class="cinema-sub">Scanning tracked uploads to surface proven viewer demand and untouched topics.</p>
+        </div>
+      </div>
+      <div class="empty card rev in" style="padding:48px 24px;text-align:center;max-width:540px;margin:20px auto">
+        <div class="spin" style="width:28px;height:28px;margin:0 auto 14px;border-color:var(--accent) transparent transparent transparent"></div>
+        <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:6px">Collecting Niche Signals</h3>
+        <p style="color:var(--text-3);font-size:13px">Fetching recent competitor videos to surface the best topics…</p>
       </div>`;
     setTimeout(() => {
       buildTopicCache(true);
       if (_topicCache.topics.size) renderTopicRadarPage();
-    }, 2000);
+    }, 1800);
     return;
   }
 
-  const gapsData = computeTopicGaps(primary?.id);
-  const gaps = gapsData.gaps || [];
+  const allTopicsList = [..._topicCache.topics.values()].filter(t => t.n >= 2);
+  const blueCount = allTopicsList.filter(t => _ideaBucket(t, primary?.id) === 'blue_ocean').length;
+  const provenCount = allTopicsList.filter(t => _ideaBucket(t, primary?.id) === 'red_ocean').length;
+  const risingCount = allTopicsList.filter(t => _ideaBucket(t, primary?.id) === 'emerging').length;
 
-  // Top Ranked Opportunities (8 max)
-  const allTopicsList = [..._topicCache.topics.values()];
-  const topOpportunities = [...allTopicsList]
-    .filter(t => t.n >= 2 && (t.quadrant === 'blue_ocean' || t.quadrant === 'red_ocean' || t.shrunkenRpi >= 1.2))
-    .sort((a, b) => (b.blueOceanScore || 0) - (a.blueOceanScore || 0) || (b.avgViews || 0) - (a.avgViews || 0))
-    .slice(0, 8);
-
-  // 1. Top Opportunities Section
-  const topOppHtml = `
-    <div style="margin-bottom:24px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap;gap:12px">
-        <div>
-          <div style="font-size:16px;font-weight:600;color:var(--text-1);display:flex;align-items:center;gap:8px" data-tip="topic_opportunities">
-            <i data-lucide="sparkles" style="width:16px;height:16px;color:var(--accent)"></i>
-            <span>Top High-Leverage Opportunities</span>
-          </div>
-          <div style="font-size:12px;color:var(--text-3);margin-top:2px">Prioritized topics with high viewer demand and untapped niche angles</div>
-        </div>
-        <button class="btn btn-gh btn-sm" onclick="buildTopicCache(true);renderTopicRadarPage();" data-tip="reindex_topics">
-          <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Re-index Topics
+  el.innerHTML = `
+    <section class="cinema-hero cinema-hero-compact">
+      <img class="cinema-hero-bg" src="static/img/radar-editorial-bg.jpg" alt="" />
+      <div class="cinema-hero-content">
+        <div class="cinema-kicker"><span class="live-dot"></span> ${allTopicsList.length} Topics Analyzed</div>
+        <h1 class="cinema-title">Ideas Worth <span class="serif-em">Making</span></h1>
+        <p class="cinema-sub scroll-fill-text">Plain-English video opportunities backed by real uploads from the creators you track.</p>
+      </div>
+      <div class="cinema-hero-actions">
+        <button type="button" class="btn btn-gh btn-sm" id="radarMatrixToggleBtn" onclick="toggleRadarMatrix()">
+          ${radarShowMatrix ? 'Hide Competition Map' : 'Show Competition Map'}
+        </button>
+        <button type="button" class="btn btn-acc btn-sm" onclick="buildTopicCache(true);renderTopicRadarPage();">
+          <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Refresh Ideas
         </button>
       </div>
+    </section>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(320px, 1fr));gap:16px">
-        ${topOpportunities.map((t, i) => {
-          const myUploads = _topicCache.perChannel.get(primary?.id)?.get(t.topic)?.n || 0;
-          const isUntapped = myUploads === 0;
-          const rpiMultiplier = (t.shrunkenRpi || 1.2).toFixed(1);
-          
-          let statusBadge = '';
-          let rationale = '';
-          if (isUntapped && t.quadrant === 'blue_ocean') {
-            statusBadge = '<span class="badge" style="background:rgba(61,220,151,0.12);color:var(--pos);border:1px solid rgba(61,220,151,0.3);font-size:10px;font-weight:600;padding:2px 8px">💎 Untapped Blue Ocean</span>';
-            rationale = `Competitors average <strong style="color:var(--text-1)">${fmtN(t.avgViews)} views</strong> (${rpiMultiplier}× normal) with only ${t.supply14d || 0} recent drops and <strong style="color:var(--accent)">0 videos by you</strong>. High breakout probability.`;
-          } else if (t.quadrant === 'red_ocean' || t.quadrant === 'blue_ocean') {
-            statusBadge = '<span class="badge" style="background:rgba(102,114,245,0.12);color:var(--accent);border:1px solid rgba(102,114,245,0.3);font-size:10px;font-weight:600;padding:2px 8px">🔥 High Demand Pillar</span>';
-            rationale = `Strong niche staple averaging <strong style="color:var(--text-1)">${fmtN(t.avgViews)} views</strong> across ${t.n} competitor uploads. Steady viewer search volume.`;
-          } else {
-            statusBadge = '<span class="badge" style="background:rgba(255,171,0,0.12);color:var(--warn);border:1px solid rgba(255,171,0,0.3);font-size:10px;font-weight:600;padding:2px 8px">🌱 Emerging Trend</span>';
-            rationale = `Rising momentum with low competitor saturation. Publish early to capture first-mover search rankings.`;
-          }
-
-          return `
-            <div class="card reveal" style="--i: ${i % 6};padding:18px;display:flex;flex-direction:column;justify-content:space-between;gap:14px;background:var(--surface-1);border:1px solid var(--border)">
-              <div>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px">
-                  <div style="font-size:15px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(t.topic)}" data-tip="topic_keyword">
-                    #${i + 1} ${capWords(t.topic)}
-                  </div>
-                  ${statusBadge}
-                </div>
-
-                <!-- Plain English Rationale -->
-                <div style="font-size:12.5px;color:var(--text-2);line-height:1.5;margin-bottom:12px">
-                  ${rationale}
-                </div>
-
-                <!-- Metric Row -->
-                <div style="display:grid;grid-template-columns:repeat(3, 1fr);gap:8px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);margin-bottom:12px;font-size:11.5px">
-                  <div>
-                    <div style="color:var(--text-3);font-size:10.5px">Avg Views</div>
-                    <div class="num" style="font-weight:600;color:var(--text-1)">${fmtN(t.avgViews)}</div>
-                  </div>
-                  <div>
-                    <div style="color:var(--text-3);font-size:10.5px">Competitors</div>
-                    <div style="font-weight:600;color:var(--text-1)">${t.n} channels</div>
-                  </div>
-                  <div>
-                    <div style="color:var(--text-3);font-size:10.5px">Your Videos</div>
-                    <div style="font-weight:600;color:${myUploads > 0 ? 'var(--text-1)' : 'var(--accent)'}">${myUploads > 0 ? myUploads : '0 (Gap)'}</div>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Action Bar -->
-              <div style="display:flex;align-items:center;justify-content:space-between;padding-top:10px;border-top:1px solid var(--border);gap:8px;flex-wrap:wrap">
-                <div style="display:flex;align-items:center;gap:4px">
-                  ${t.channels.slice(0, 3).map(chId => {
-                    const ch = all.find(c => c.id === chId);
-                    if (!ch) return '';
-                    return ch.logo_url
-                      ? `<img src="${esc(proxyImg(ch.logo_url))}" title="${esc(ch.name)}" style="width:20px;height:20px;border-radius:50%;object-fit:cover">`
-                      : `<div title="${esc(ch.name)}" style="width:20px;height:20px;border-radius:50%;background:var(--surface-3);font-size:9px;font-weight:600;display:flex;align-items:center;justify-content:center">${(ch.name || '?')[0]}</div>`;
-                  }).join('')}
-                  ${t.channels.length > 3 ? `<span style="font-size:10.5px;color:var(--text-3)">+${t.channels.length - 3}</span>` : ''}
-                </div>
-                <div style="display:flex;align-items:center;gap:6px">
-                  <button class="btn btn-gh btn-sm" style="padding:4px 8px;font-size:11px" onclick="openAiTitleSynthesizer('${esc(t.topic)}')" title="Generate 6 packaging angles" data-tip="ai_synthesizer">
-                    <i data-lucide="sparkles" style="width:12px;height:12px"></i> Ideas
-                  </button>
-                  <button class="btn btn-acc btn-sm" style="padding:4px 10px;font-size:11px" onclick="openTitleLabWithTopic('${esc(t.topic)}')">
-                    <i data-lucide="flask-conical" style="width:12px;height:12px"></i> Plan in Studio
-                  </button>
-                </div>
-              </div>
-            </div>`;
-        }).join('')}
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;flex-wrap:wrap">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <button type="button" class="btn ${radarFilterQuadrant === 'all' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('all')">All Ideas (${allTopicsList.length})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'blue_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('blue_ocean')">Untapped Gems (${blueCount})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'red_ocean' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('red_ocean')">Proven Hits (${provenCount})</button>
+        <button type="button" class="btn ${radarFilterQuadrant === 'emerging' ? 'btn-acc' : 'btn-gh'} btn-sm" onclick="setRadarQuadrantFilter('emerging')">Rising Now (${risingCount})</button>
       </div>
-    </div>`;
-
-  // 2. Filtered Topic Catalog Exploration Table
-  let filteredCatalog = [...allTopicsList];
-  if (radarSearchQuery) {
-    filteredCatalog = filteredCatalog.filter(t => t.topic.toLowerCase().includes(radarSearchQuery.toLowerCase()));
-  }
-  if (radarFilterQuadrant !== 'all') {
-    filteredCatalog = filteredCatalog.filter(t => t.quadrant === radarFilterQuadrant);
-  }
-
-  filteredCatalog.sort((a, b) => (b.avgViews || 0) - (a.avgViews || 0));
-  const displayedTopics = filteredCatalog.slice(0, radarDisplayLimit);
-  const hasMore = filteredCatalog.length > radarDisplayLimit;
-
-  const catalogHtml = `
-    <div class="card reveal" style="--i: 4;padding:0;overflow:hidden">
-      <!-- Table Filter Toolbar -->
-      <div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-        <div class="bench-search-box" style="flex:1;max-width:300px;position:relative">
-          <i data-lucide="search" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:10px;top:50%;transform:translateY(-50%)"></i>
-          <input type="text" style="width:100%;padding:6px 10px 6px 32px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);font-size:12px;outline:none" placeholder="Search ${allTopicsList.length} niche topics…" value="${esc(radarSearchQuery)}" oninput="filterRadarTopics(this.value)">
-        </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <button class="btn btn-gh btn-sm ${radarFilterQuadrant === 'all' ? 'active' : ''}" onclick="setRadarQuadrantFilter('all')" data-tip="quad_all">All (${allTopicsList.length})</button>
-          <button class="btn btn-gh btn-sm ${radarFilterQuadrant === 'blue_ocean' ? 'active' : ''}" onclick="setRadarQuadrantFilter('blue_ocean')" data-tip="quad_untapped">Untapped</button>
-          <button class="btn btn-gh btn-sm ${radarFilterQuadrant === 'red_ocean' ? 'active' : ''}" onclick="setRadarQuadrantFilter('red_ocean')" data-tip="quad_high_demand">High Demand</button>
-          <button class="btn btn-gh btn-sm ${radarFilterQuadrant === 'emerging' ? 'active' : ''}" onclick="setRadarQuadrantFilter('emerging')" data-tip="quad_emerging">Emerging</button>
-        </div>
+      <div style="position:relative;flex:1;max-width:300px;min-width:200px">
+        <i data-lucide="search" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:11px;top:50%;transform:translateY(-50%)"></i>
+        <input id="radarTopicSearch" type="text" value="${esc(radarSearchQuery)}" oninput="filterRadarTopics(this.value)" placeholder="Filter ideas…" style="width:100%;padding:8px 12px 8px 34px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" />
       </div>
+    </div>
 
-      <!-- Data Table -->
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th style="min-width:180px" data-tip="topic_keyword">Topic</th>
-            <th class="num" style="min-width:110px" data-tip="topic_avg_views">Avg Views ▾</th>
-            <th style="text-align:center;min-width:110px" data-tip="niche_frequency">Niche Frequency</th>
-            <th style="text-align:center;min-width:110px" data-tip="topic_coverage">Your Coverage</th>
-            <th style="text-align:center;min-width:110px" data-tip="untapped_status">Status</th>
-            <th style="text-align:center;width:120px"></th>
-          </tr>
-        </thead>
-        <tbody>
-          ${displayedTopics.map(t => {
-            const myUploads = _topicCache.perChannel.get(primary?.id)?.get(t.topic)?.n || 0;
-            return `
-              <tr>
-                <td>
-                  <strong style="color:var(--text-1);font-weight:500" data-tip="topic_keyword">${capWords(t.topic)}</strong>
-                </td>
-                <td class="num" style="font-weight:500;color:var(--text-1)" data-tip="topic_avg_views">
-                  ${fmtN(t.avgViews)}
-                </td>
-                <td style="text-align:center;color:var(--text-2)" data-tip="niche_frequency">
-                  ${t.n} drops
-                </td>
-                <td style="text-align:center;color:${myUploads > 0 ? 'var(--text-2)' : 'var(--accent)'}" data-tip="topic_coverage">
-                  ${myUploads > 0 ? `${myUploads} videos` : '0 (Untapped)'}
-                </td>
-                <td style="text-align:center" data-tip="untapped_status">
-                  <span style="font-size:11px;color:${t.quadrant === 'blue_ocean' ? 'var(--pos)' : t.quadrant === 'red_ocean' ? 'var(--accent)' : 'var(--text-3)'}">
-                    ${t.quadrant === 'blue_ocean' ? 'Opportunity' : t.quadrant === 'red_ocean' ? 'High Demand' : 'Emerging'}
-                  </span>
-                </td>
-                <td style="text-align:center">
-                  <div style="display:inline-flex;align-items:center;gap:6px">
-                    <button class="btn btn-gh btn-sm" style="padding:3px 8px;font-size:11px" onclick="openTitleLabWithTopic('${esc(t.topic)}')">
-                      <i data-lucide="flask-conical" style="width:12px;height:12px"></i> Studio
-                    </button>
-                    <button class="icon-btn" style="width:26px;height:26px" onclick="openAiTitleSynthesizer('${esc(t.topic)}')" title="Generate Titles" data-tip="ai_synthesizer">
-                      <i data-lucide="sparkles" style="width:12px;height:12px"></i>
-                    </button>
-                  </div>
-                </td>
-              </tr>`;
-          }).join('')}
-        </tbody>
-      </table>
+    <div id="radarMatrixPanel" style="display:${radarShowMatrix ? 'block' : 'none'};margin-bottom:22px">
+      <div id="dashTopicRadar"></div>
+    </div>
 
-      ${hasMore ? `
-        <div style="padding:14px;text-align:center;border-top:1px solid var(--border)">
-          <button class="btn btn-gh btn-sm" onclick="radarDisplayLimit += 20; renderTopicRadarPage()">
-            Load More Topics (${filteredCatalog.length - radarDisplayLimit} remaining)
-          </button>
-        </div>` : ''}
-    </div>`;
+    <div id="radarIdeasMount">${_renderRadarIdeasCards(primary)}</div>`;
 
-  el.innerHTML = topOppHtml + catalogHtml;
+  // Populate optional Competition Map inside #dashTopicRadar
+  renderTopicRadar();
   if (window.lucide) window.lucide.createIcons();
-
-  if (window.Reveal && typeof window.Reveal.init === 'function') {
-    window.Reveal.init();
-  }
+  if (window.Reveal && typeof window.Reveal.init === 'function') window.Reveal.init();
 }
 
 function filterRadarTopics(query) {
   radarSearchQuery = query || '';
-  radarDisplayLimit = 15;
-  renderTopicRadarPage();
+  radarDisplayLimit = 12;
+  const mount = document.getElementById('radarIdeasMount');
+  if (!mount) {
+    renderTopicRadarPage();
+    return;
+  }
+  const primary = all.find(c => c.is_primary) || all[0];
+  mount.innerHTML = _renderRadarIdeasCards(primary);
+  if (window.lucide) window.lucide.createIcons();
+  if (window.Reveal) window.Reveal.init();
 }
 
 function setRadarQuadrantFilter(q) {

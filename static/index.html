@@ -4,13 +4,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>YT Tracker — YouTube Intelligence & Competitor Benchmark</title>
+  <title>YT Tracker — Creator Intelligence Studio</title>
   <meta name="description"
-    content="Linear-calibre intelligence dashboard to benchmark your YouTube channel, track real upload velocity, and uncover topic opportunities." />
+    content="Cinema-grade YouTube creator studio to track competitors, spot breakout video ideas, and craft high-performing titles." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap"
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
     rel="stylesheet" />
   <link
     href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,400,0,0&display=block"
@@ -59,7 +59,7 @@
 
       <!-- Navigation Links -->
       <nav class="sidebar-nav">
-        <div class="sb-nav-section-title">Intelligence</div>
+        <div class="sb-nav-section-title">Studio</div>
         <button class="sb-nav-item active" id="sb-nav-dash" onclick="sp('dash')">
           <i data-lucide="layout-dashboard"></i>
           <span>Overview</span>
@@ -70,18 +70,12 @@
           <span class="sb-badge" id="sbBadge">0</span>
         </button>
         <button class="sb-nav-item" id="sb-nav-radar" onclick="sp('radar')">
-          <i data-lucide="radar"></i>
-          <span>Topic Radar</span>
+          <i data-lucide="sparkles"></i>
+          <span>Ideas</span>
         </button>
-
-        <div class="sb-nav-section-title" style="margin-top:16px">Workflow</div>
         <button class="sb-nav-item" id="sb-nav-studio" onclick="sp('studio')">
           <i data-lucide="clapperboard"></i>
-          <span>Creator Studio</span>
-        </button>
-        <button class="sb-nav-item" id="sb-nav-search" onclick="sp('search')">
-          <i data-lucide="search"></i>
-          <span>Channel Search</span>
+          <span>Studio</span>
         </button>
       </nav>
 
@@ -115,6 +109,7 @@
     <div class="main-canvas">
       <!-- Top Canvas Header -->
       <header class="canvas-header">
+        <div class="scroll-progress-bar" id="scrollProgressBar"></div>
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
           <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu" onclick="toggleSidebar()" style="display:none">
             <i data-lucide="menu" style="width:16px;height:16px"></i>
@@ -127,11 +122,11 @@
         </div>
 
         <div class="canvas-header-actions">
-          <!-- Quick Search Bar Trigger -->
-          <div class="header-search-trigger" onclick="sp('search')">
+          <!-- Quick Command / Search Trigger -->
+          <div class="header-search-trigger" onclick="openCommandPalette()">
             <i data-lucide="search"></i>
-            <span>Search channels…</span>
-            <kbd>/</kbd>
+            <span>Find or add channel…</span>
+            <kbd id="topbarKbdLabel">⌘K</kbd>
           </div>
 
           <!-- Shortcuts & Help Trigger -->
@@ -140,8 +135,9 @@
           </button>
 
           <!-- Settings Trigger -->
-          <button class="icon-btn" aria-label="Settings & Configuration" onclick="openSettingsModal()" title="Settings">
+          <button class="icon-btn" id="settingsHeaderBtn" aria-label="Settings & Gemini AI" onclick="openSettingsModal()" title="Settings & Gemini AI" style="position:relative">
             <i data-lucide="settings" style="width:15px;height:15px"></i>
+            <span class="ai-ready-dot" id="aiReadyDot" style="display:none" title="Gemini AI connected"></span>
           </button>
         </div>
       </header>
@@ -168,96 +164,24 @@
                 <button class="btn btn-gh btn-sm" onclick="exportCSV()">
                   <i data-lucide="download" style="width:13px;height:13px"></i> Export CSV
                 </button>
-                <button class="btn btn-gh btn-sm" onclick="refreshAll()">
-                  <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Refresh
-                </button>
-                <button class="btn btn-acc btn-sm" id="addTgl" onclick="toggleAdd()">
-                  <i data-lucide="plus" style="width:13px;height:13px"></i> Add Channel
+                <button class="btn btn-acc btn-sm" onclick="refreshAll()">
+                  <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Refresh All
                 </button>
               </div>
-            </div>
-
-            <!-- Add Channel Panel -->
-            <div class="card" id="addPanel" style="display:none;margin-bottom:20px;padding:16px">
-              <div style="font-size:12px;font-weight:600;color:var(--t2);margin-bottom:10px">
-                Search and track a YouTube channel
-              </div>
-              <div style="display:flex;gap:10px;align-items:center;position:relative">
-                <div style="flex:1;position:relative">
-                  <input class="sr-inp" id="addInput" type="text"
-                    style="width:100%;background:var(--bg-3);border:1px solid var(--line-2);border-radius:var(--r-s);padding:8px 12px;color:var(--t1)"
-                    placeholder="Channel name or @handle…" autocomplete="off"
-                    onkeydown="if(event.key==='Enter'){closeAddSuggestions();addCh();}" />
-                  <div id="addDropdown" class="sr-dropdown" style="display:none"></div>
-                </div>
-                <button class="btn btn-acc" id="addBtn" onclick="addCh()">Add</button>
-                <button class="btn btn-gh" onclick="toggleAdd()">Cancel</button>
-              </div>
-              <div class="err" id="addErr" style="margin-top:10px;margin-bottom:0"></div>
             </div>
 
             <div class="channels-summary-strip" id="channelsSummaryStrip"></div>
             <div id="chTbl"></div>
           </div>
 
-          <!-- PAGE 3: TOPIC OPPORTUNITY RADAR -->
+          <!-- PAGE 3: IDEAS WORTH MAKING -->
           <div class="page" id="page-radar">
-            <div class="page-head">
-              <div class="page-head-text">
-                <h1 class="page-title">Topic Radar</h1>
-                <p class="page-sub">Discover high-demand, low-competition topic gaps across your competitor cohort</p>
-              </div>
-              <div class="page-head-actions"></div>
-            </div>
             <div id="radarMain"></div>
           </div>
 
           <!-- PAGE 4: CREATOR STUDIO -->
           <div class="page" id="page-studio">
             <div id="studioMain"></div>
-          </div>
-
-          <!-- PAGE 5: SEARCH CHANNELS -->
-          <div class="page" id="page-search">
-            <div class="page-head">
-              <div class="page-head-text">
-                <h1 class="page-title">Search Channels</h1>
-                <p class="page-sub">Inspect any channel on YouTube or add it to your tracking cohort</p>
-              </div>
-              <div class="page-head-actions"></div>
-            </div>
-            <div class="sr-wrap">
-              <div style="position:relative">
-                <div class="sr-bar">
-                  <i data-lucide="search" style="width:16px;height:16px;color:var(--t3)"></i>
-                  <input class="sr-inp" id="srInput" type="text"
-                    placeholder="Search for a YouTube channel or @handle… (Press / from anywhere)" autocomplete="off" />
-                  <button class="btn btn-acc" id="srBtn" onclick="doSearch()">Search</button>
-                </div>
-                <div id="srDropdown" class="sr-dropdown" style="display:none"></div>
-              </div>
-              <div class="err" id="srErr" style="margin-top:14px"></div>
-
-              <div id="srSkel" style="display:none;margin-top:20px">
-                <div class="card" style="gap:16px;padding:24px">
-                  <div style="display:flex;gap:16px;align-items:center">
-                    <div class="skel" style="width:56px;height:56px;border-radius:50%"></div>
-                    <div style="flex:1;display:flex;flex-direction:column;gap:8px">
-                      <div class="skel" style="height:18px;width:40%"></div>
-                      <div class="skel" style="height:12px;width:25%"></div>
-                    </div>
-                  </div>
-                  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px">
-                    <div class="skel" style="height:50px"></div>
-                    <div class="skel" style="height:50px"></div>
-                    <div class="skel" style="height:50px"></div>
-                    <div class="skel" style="height:50px"></div>
-                  </div>
-                </div>
-              </div>
-
-              <div id="srRes" style="display:none;margin-top:20px"></div>
-            </div>
           </div>
 
         </div>
@@ -389,6 +313,41 @@
     <div id="aiSynthModalContent"></div>
   </div>
 
+  <!-- ══════════════════════════════════════════════════════════════════════════
+       SETTINGS & GEMINI AI MODAL
+       ══════════════════════════════════════════════════════════════════════════ -->
+  <div class="cmd-ovrl" id="settingsOvrl" onclick="closeSettingsModal()"></div>
+  <div class="sc-modal studio-modal" id="settingsModal" style="max-width:620px;width:94vw;padding:22px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px">
+      <div style="display:flex;align-items:center;gap:10px">
+        <div class="modal-icon-chip"><i data-lucide="settings" style="width:16px;height:16px"></i></div>
+        <div>
+          <div style="font-size:16px;font-weight:700;color:var(--text-1)">Studio Settings</div>
+          <div style="font-size:12px;color:var(--text-3)">Connect a free Gemini API key, tune topics, or back up your workspace</div>
+        </div>
+      </div>
+      <button class="icon-btn" aria-label="Close settings modal" onclick="closeSettingsModal()">
+        <i data-lucide="x" style="width:15px;height:15px"></i>
+      </button>
+    </div>
+
+    <div class="vid-seg" id="settingsModalSeg" style="margin-bottom:18px">
+      <button class="vid-seg-btn on" id="setTabAi" onclick="switchSettingsTab('ai')">Gemini AI</button>
+      <button class="vid-seg-btn" id="setTabWorkspace" onclick="switchSettingsTab('workspace')">Workspace</button>
+      <button class="vid-seg-btn" id="setTabData" onclick="switchSettingsTab('data')">Backup &amp; Reset</button>
+    </div>
+
+    <div id="settingsPanelBody" style="max-height:62vh;overflow-y:auto;padding-right:4px"></div>
+  </div>
+
+  <!-- ══════════════════════════════════════════════════════════════════════════
+       AI CHANNEL COACH MODAL
+       ══════════════════════════════════════════════════════════════════════════ -->
+  <div class="cmd-ovrl" id="coachOvrl" onclick="closeChannelCoachModal()"></div>
+  <div class="sc-modal studio-modal" id="coachModal" style="max-width:760px;width:95vw;padding:22px">
+    <div id="coachModalContent"></div>
+  </div>
+
   <!-- Mobile Bottom Tab Navigation -->
   <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation">
     <button class="mobile-tab on" id="m-tab-dash" onclick="sp('dash')" aria-label="Overview">
@@ -399,19 +358,18 @@
       <i data-lucide="users"></i>
       <span>Competitors</span>
     </button>
-    <button class="mobile-tab" id="m-tab-radar" onclick="sp('radar')" aria-label="Topic Radar">
-      <i data-lucide="radar"></i>
-      <span>Radar</span>
+    <button class="mobile-tab" id="m-tab-radar" onclick="sp('radar')" aria-label="Ideas">
+      <i data-lucide="sparkles"></i>
+      <span>Ideas</span>
     </button>
-    <button class="mobile-tab" id="m-tab-studio" onclick="sp('studio')" aria-label="Creator Studio">
+    <button class="mobile-tab" id="m-tab-studio" onclick="sp('studio')" aria-label="Studio">
       <i data-lucide="clapperboard"></i>
       <span>Studio</span>
     </button>
-    <button class="mobile-tab" id="m-tab-search" onclick="sp('search')" aria-label="Channel Search">
-      <i data-lucide="search"></i>
-      <span>Search</span>
-    </button>
   </nav>
+
+  <!-- Floating Glass Compare Dock -->
+  <div class="compare-dock" id="compareDock" role="region" aria-label="Compare selected channels"></div>
 
   <!-- Core Modular JS Application Engine -->
   <script src="static/js/ui/format.js" defer></script>

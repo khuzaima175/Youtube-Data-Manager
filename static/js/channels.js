@@ -4,6 +4,26 @@
 
 let chFilterQuery = '';
 
+function _getFilteredSortedChannels() {
+  const primary = all.find(c => c.is_primary);
+  const sorted = [...all].sort((a, b) => {
+    if (chSort === 'median_views') {
+      const mA = _enrichCache[a.id]?.medianViews || a.avg_views_raw || 0;
+      const mB = _enrichCache[b.id]?.medianViews || b.avg_views_raw || 0;
+      return mB - mA;
+    }
+    if (chSort === 'threat_score') {
+      const tA = calcThreatScore(a.id, primary?.id).score;
+      const tB = calcThreatScore(b.id, primary?.id).score;
+      return tB - tA;
+    }
+    return (b[chSort] || 0) - (a[chSort] || 0);
+  });
+  return chFilterQuery
+    ? sorted.filter(c => (c.name || '').toLowerCase().includes(chFilterQuery.toLowerCase()) || (c.handle || '').toLowerCase().includes(chFilterQuery.toLowerCase()))
+    : sorted;
+}
+
 async function renderChannels() {
   const el = document.getElementById('chTbl');
   const cnt = document.getElementById('chCntLbl');
@@ -13,123 +33,149 @@ async function renderChannels() {
   await fetchAll();
   if (cnt) cnt.textContent = all.length || '0';
 
-  if (!all.length) {
-    if (summaryStrip) summaryStrip.innerHTML = '';
-    el.innerHTML = `
-      <div class="empty card rev in" style="padding:48px 24px;text-align:center;max-width:540px;margin:40px auto">
-        <div class="empty-ico" style="width:48px;height:48px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;margin:0 auto 16px">
-          <i data-lucide="users" style="width:24px;height:24px;color:var(--text-2)"></i>
-        </div>
-        <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:8px">No Competitors Tracked</h3>
-        <p style="color:var(--text-3);font-size:13px;line-height:1.5;margin-bottom:20px">Add channels in your niche to benchmark your performance and detect audience overlap.</p>
-        <button class="btn btn-acc" onclick="toggleAdd()"><i data-lucide="plus" style="width:14px;height:14px"></i> Add Competitor Channel</button>
-      </div>`;
-    if (window.lucide) window.lucide.createIcons();
-    return;
+  if (summaryStrip) {
+    summaryStrip.innerHTML = renderFieldPulseRow();
   }
 
   const primary = all.find(c => c.is_primary);
-  const totSubs = all.reduce((s, c) => s + (c.subscribers_raw || 0), 0);
-  const totViews = all.reduce((s, c) => s + (c.total_views_raw || 0), 0);
-  const myShare = (primary && totSubs > 0) ? (((primary.subscribers_raw || 0) / totSubs) * 100).toFixed(1) + '%' : '—';
-
-  if (summaryStrip) {
-    summaryStrip.innerHTML = `
-      <div class="reveal" style="--i: 0;font-size:13px;color:var(--text-2);margin-bottom:16px">
-        Cohort: <strong>${all.length} channels</strong> · <strong>${fmtN(totSubs)}</strong> combined subs · <strong>${fmtN(totViews)}</strong> views · your share <strong>${myShare}</strong>
-      </div>`;
-  }
-
-  const sorted = [...all].sort((a, b) => {
-    if (chSort === 'threat_score') {
-      const tA = calcThreatScore(a.id, primary?.id).score;
-      const tB = calcThreatScore(b.id, primary?.id).score;
-      return tB - tA;
-    }
-    return (b[chSort] || 0) - (a[chSort] || 0);
-  });
-
-  const filtered = chFilterQuery
-    ? sorted.filter(c => (c.name || '').toLowerCase().includes(chFilterQuery.toLowerCase()) || (c.handle || '').toLowerCase().includes(chFilterQuery.toLowerCase()))
-    : sorted;
+  const filtered = _getFilteredSortedChannels();
 
   el.innerHTML = `
-    <!-- Table Filter Input -->
-    <div class="bench-toolbar reveal" style="--i: 1;display:flex;align-items:center;gap:12px;margin-bottom:14px">
-      <div class="bench-search-box" style="flex:1;max-width:320px;position:relative">
-        <i data-lucide="search" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:10px;top:50%;transform:translateY(-50%)"></i>
-        <input type="text" style="width:100%;padding:7px 10px 7px 32px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);font-size:12.5px;outline:none" placeholder="Filter tracked channels…" value="${esc(chFilterQuery)}" oninput="filterCompetitorGrid(this.value)">
+    <!-- Unified Instant YouTube Channel Search & Add Bar -->
+    <div class="comp-search-shell reveal-card" style="--i: 0">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:10px;flex-wrap:wrap">
+        <div>
+          <div style="font-size:13.5px;font-weight:600;color:var(--text-1)">Track a new YouTube creator</div>
+          <div style="font-size:12px;color:var(--text-3)">Search by name, @handle, or paste a channel URL</div>
+        </div>
       </div>
+      <div class="comp-search-row">
+        <div class="comp-search-input-wrap">
+          <i data-lucide="search" style="width:15px;height:15px;color:var(--text-3);position:absolute;left:12px;top:50%;transform:translateY(-50%)"></i>
+          <input id="addInput" type="text" placeholder="Search YouTube channels (e.g. @mkbhd, Veritasium)…" autocomplete="off"
+            onkeydown="if(event.key==='Enter'){closeAddSuggestions();addCh();}" />
+          <div id="addDropdown" class="sr-dropdown" style="display:none"></div>
+        </div>
+        <button type="button" class="btn btn-acc" id="addBtn" onclick="addCh()"><i data-lucide="plus" style="width:14px;height:14px"></i> Add Channel</button>
+      </div>
+      <div class="niche-starter-chips">
+        <span style="font-size:11.5px;color:var(--text-3)">Explore niches:</span>
+        ${['Tech & Coding', 'CAD & Engineering', 'Gaming', 'Personal Finance', 'Video Editing', 'Fitness'].map(tag => `
+          <button type="button" class="niche-chip" onclick="applyNicheStarter('${tag}')">${tag}</button>`).join('')}
+      </div>
+      <div class="err" id="addErr" style="margin-top:8px;margin-bottom:0"></div>
     </div>
 
-    <!-- Linear-grade Benchmark Table -->
-    <div class="card reveal" style="--i: 2;padding:0;overflow:hidden">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th style="width:48px;text-align:center">#</th>
-            <th style="min-width:200px">Channel</th>
-            <th class="sortable num" onclick="setChSort('subscribers_raw')" data-tip="subscribers" style="min-width:110px">Subscribers ▾</th>
-            <th class="sortable num" onclick="setChSort('avg_views_raw')" data-tip="avg_views" style="min-width:110px">Avg Views ▾</th>
-            <th class="sortable num" onclick="setChSort('total_views_raw')" style="min-width:110px">Total Views ▾</th>
-            <th style="text-align:center;width:100px" data-tip="views_velocity">Last 30 Days</th>
-            <th class="sortable" onclick="setChSort('threat_score')" data-tip="threat_overlap" style="text-align:center;width:100px">Overlap ▾</th>
-            <th style="text-align:center;width:48px"></th>
-          </tr>
-        </thead>
-        <tbody id="benchTableBody">
-          ${filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('')}
-        </tbody>
-      </table>
-    </div>
-    ${renderFieldPulseRow()}
-    ${renderCompetitorActivityFeed()}`;
+    ${!all.length ? `
+      <div class="empty card rev in" style="padding:48px 24px;text-align:center;max-width:540px;margin:24px auto">
+        <div class="empty-ico" style="width:48px;height:48px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;margin:0 auto 16px">
+          <i data-lucide="users" style="width:24px;height:24px;color:var(--text-2)"></i>
+        </div>
+        <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:8px">No Competitors Tracked Yet</h3>
+        <p style="color:var(--text-3);font-size:13px;line-height:1.5">Use the search bar above to add your own channel and creators in your niche.</p>
+      </div>` : `
+      <!-- Filter Input (Never loses focus on type) -->
+      <div class="bench-toolbar reveal-card" style="--i: 1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;flex-wrap:wrap">
+        <div class="bench-search-box" style="flex:1;max-width:340px;position:relative">
+          <i data-lucide="filter" style="width:14px;height:14px;color:var(--text-3);position:absolute;left:11px;top:50%;transform:translateY(-50%)"></i>
+          <input id="compTableFilter" type="text" style="width:100%;padding:8px 12px 8px 34px;background:var(--surface-1);border:1px solid var(--border);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" placeholder="Filter tracked channels…" value="${esc(chFilterQuery)}" oninput="filterCompetitorGrid(this.value)">
+        </div>
+        <div style="font-size:12px;color:var(--text-3)">Click any row to inspect videos & publishing patterns</div>
+      </div>
 
-  if (window.lucide) window.lucide.createIcons();
+      <!-- Zero-Dash Benchmark Table -->
+      <div class="card reveal-card scroll-x" style="--i: 2;padding:0;overflow-x:auto">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th style="width:44px;text-align:center">#</th>
+              <th style="min-width:210px">Creator</th>
+              <th class="sortable num" onclick="setChSort('subscribers_raw')" style="min-width:105px">Subscribers ▾</th>
+              <th class="sortable num" onclick="setChSort('median_views')" style="min-width:115px">Typical Views ▾</th>
+              <th style="text-align:center;min-width:140px">Recent Trend</th>
+              <th style="min-width:190px">Latest Upload</th>
+              <th style="text-align:center;width:130px">Compare</th>
+            </tr>
+          </thead>
+          <tbody id="benchTableBody">
+            ${filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div id="compDropsMount">${renderCompetitorActivityFeed()}</div>`}`;
 
-  if (window.Reveal && typeof window.Reveal.init === 'function') {
-    window.Reveal.init();
+  // Bind live autocomplete to #addInput
+  const addInp = document.getElementById('addInput');
+  if (addInp && !addInp.dataset.bound) {
+    addInp.dataset.bound = '1';
+    addInp.addEventListener('keyup', e => {
+      if (['Enter', 'Escape', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      const q = e.target.value.trim();
+      clearTimeout(_addDebounce);
+      if (q.length < 2) { closeAddSuggestions(); return; }
+      _addDebounce = setTimeout(() => doAddAutocomplete(q), 320);
+    });
   }
 
-  // Async load sparklines
-  filtered.forEach(async ch => {
-    const en = await enrich(ch.id);
-    const spEl = document.getElementById(`bench-spark-${ch.id}`);
-    if (spEl) {
-      if (en && en.sp30 && en.sp30.length) {
-        spEl.innerHTML = sparkSVG(en.sp30, 80, 18, ch.is_primary ? 'var(--accent)' : '#8b919b');
-      } else {
-        spEl.innerHTML = '<span style="color:var(--text-3);font-size:11px">—</span>';
-      }
-    }
-  });
+  if (window.lucide) window.lucide.createIcons();
+  if (window.Reveal && typeof window.Reveal.init === 'function') window.Reveal.init();
+
+  // Hydrate missing channel enrichments smoothly
+  const missing = all.filter(ch => !_enrichCache[ch.id]);
+  if (missing.length) {
+    Promise.all(missing.map(ch => enrich(ch.id).catch(() => null))).then(() => {
+      const tbody = document.getElementById('benchTableBody');
+      if (tbody) tbody.innerHTML = _getFilteredSortedChannels().map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('');
+      const strip = document.getElementById('channelsSummaryStrip');
+      if (strip) strip.innerHTML = renderFieldPulseRow();
+      const dropsMount = document.getElementById('compDropsMount');
+      if (dropsMount) dropsMount.innerHTML = renderCompetitorActivityFeed();
+      if (window.lucide) window.lucide.createIcons();
+      if (window.Reveal) window.Reveal.init();
+    });
+  }
 }
 
 function filterCompetitorGrid(val) {
   chFilterQuery = (val || '').trim();
-  renderChannels();
+  const tbody = document.getElementById('benchTableBody');
+  if (!tbody) return;
+  const primary = all.find(c => c.is_primary);
+  const filtered = _getFilteredSortedChannels();
+  tbody.innerHTML = filtered.length
+    ? filtered.map((ch, i) => renderBenchmarkRow(ch, i, primary)).join('')
+    : `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-3)">No tracked channels match "${esc(chFilterQuery)}"</td></tr>`;
+  if (window.lucide) window.lucide.createIcons();
 }
 
 function renderBenchmarkRow(ch, i, primary) {
   const isMine = ch.is_primary;
-  const col = isMine ? 'var(--accent)' : '#8b919b';
-  
-  const threat = calcThreatScore(ch.id, primary?.id);
-  const threatScore = threat.score;
+  const en = _enrichCache[ch.id];
+  const typicalViews = en?.medianViews || ch.avg_views_raw || 0;
+  const vids30d = typeof en?.vids30d === 'number' ? en.vids30d : null;
+  const sp30 = en?.sp30 || [];
+  const sparkHtml = sp30.length >= 2
+    ? sparkSVG(sp30, 82, 20, isMine ? 'var(--accent)' : '#a1a1aa')
+    : `<span style="color:var(--text-3);font-size:11px">Loading…</span>`;
+
+  const latest = en?.latestVideo || ch.video || null;
+  const latestTitle = latest?.title || 'No uploads indexed';
+  const latestViews = latest ? fmtN(latest.view_count ?? latest.views_raw ?? 0) : '';
+  const latestWhen = latest ? ago(latest.published_at || latest.date) : '';
+  const inCompare = compareSet.includes(ch.id);
 
   return `
     <tr class="bench-row" style="cursor:pointer" onclick="openDeepDive('${esc(ch.id)}')">
-      <td style="font-size:12px;color:var(--text-3);text-align:center">
-        #${i + 1}
-      </td>
+      <td class="mono" style="font-size:12px;color:var(--text-3);text-align:center">#${i + 1}</td>
       <td>
         <div style="display:flex;align-items:center;gap:10px;min-width:0">
           ${ch.logo_url
-            ? `<img src="${esc(proxyImg(ch.logo_url))}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;flex-shrink:0" alt="">`
-            : `<div style="width:28px;height:28px;border-radius:50%;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex-shrink:0">${(ch.name || '?')[0]}</div>`}
+            ? `<img src="${esc(proxyImg(ch.logo_url))}" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border);flex-shrink:0" alt="">`
+            : `<div style="width:32px;height:32px;border-radius:50%;background:var(--surface-3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;flex-shrink:0">${(ch.name || '?')[0]}</div>`}
           <div style="min-width:0">
-            <div style="font-weight:500;font-size:13px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
-              ${esc(ch.name)} ${isMine ? '<span style="font-size:11px;color:var(--accent);margin-left:4px">(Your channel)</span>' : ''}
+            <div style="font-weight:600;font-size:13px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px">
+              <span>${esc(ch.name)}</span>
+              ${isMine ? '<span style="padding:1px 6px;border-radius:999px;background:var(--accent-soft);color:#fda4af;font-size:10px;font-weight:700">YOURS</span>' : ''}
             </div>
             <div style="font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">
               ${esc(ch.handle || '')} ${ch.country ? `· ${esc(ch.country)}` : ''}
@@ -137,27 +183,28 @@ function renderBenchmarkRow(ch, i, primary) {
           </div>
         </div>
       </td>
-      <td class="num" style="font-weight:500;color:var(--text-1)">${esc(ch.subscribers)}</td>
-      <td class="num" style="color:var(--text-2)">${esc(ch.avg_views)}</td>
-      <td class="num" style="color:var(--text-3)">${esc(ch.total_views)}</td>
+      <td class="num" style="font-weight:600;color:var(--text-1)">${esc(ch.subscribers)}</td>
+      <td class="num" style="color:var(--text-2)">${fmtN(typicalViews)}</td>
       <td style="text-align:center">
-        <div id="bench-spark-${esc(ch.id)}" style="display:flex;align-items:center;justify-content:center;min-width:80px">
-          <div class="skel" style="width:75px;height:14px;border-radius:3px"></div>
+        <div style="display:inline-flex;align-items:center;gap:8px">
+          ${sparkHtml}
+          ${vids30d !== null ? `<span class="mono" style="font-size:11px;color:var(--text-3)">${vids30d}/30d</span>` : ''}
         </div>
       </td>
-      <td style="text-align:center;font-size:12px;color:var(--text-2)" onclick="event.stopPropagation()">
-        ${isMine
-          ? `<span style="color:var(--accent)">—</span>`
-          : !_topicCache.topics.size
-            ? `<span style="color:var(--text-3)">—</span>`
-            : threatScore <= 0
-              ? `<span style="color:var(--text-3)">&lt; 1%</span>`
-              : `${threatScore}%`}
+      <td style="max-width:220px">
+        <div style="font-size:12px;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(latestTitle)}">${esc(latestTitle)}</div>
+        ${latest ? `<div class="mono" style="font-size:11px;color:var(--text-3);margin-top:2px">${latestViews} views · ${latestWhen}</div>` : ''}
       </td>
       <td style="text-align:center" onclick="event.stopPropagation()">
-        <button class="row-menu-btn" aria-label="Channel options for ${esc(ch.name)}" title="Channel options" onclick="showChannelRowMenu(event, '${esc(ch.id)}')">
-          <i data-lucide="more-horizontal" style="width:15px;height:15px"></i>
-        </button>
+        <div style="display:inline-flex;align-items:center;gap:6px">
+          ${!isMine ? `
+            <button type="button" class="btn ${inCompare ? 'btn-acc' : 'btn-gh'} btn-sm" style="padding:4px 9px;font-size:11px" onclick="toggleCompare('${esc(ch.id)}');renderChannels()">
+              ${inCompare ? 'Comparing' : '+ Compare'}
+            </button>` : `<span style="font-size:11px;color:var(--text-3)">Baseline</span>`}
+          <button class="row-menu-btn" aria-label="Channel options for ${esc(ch.name)}" title="Channel options" onclick="showChannelRowMenu(event, '${esc(ch.id)}')">
+            <i data-lucide="more-horizontal" style="width:15px;height:15px"></i>
+          </button>
+        </div>
       </td>
     </tr>`;
 }
@@ -168,18 +215,7 @@ function setChSort(field) {
 }
 
 function toggleAdd() {
-  const p = document.getElementById('addPanel');
-  if (!p) return;
-  const isHidden = p.style.display === 'none';
-  p.style.display = isHidden ? 'block' : 'none';
-  const btn = document.getElementById('addTgl');
-  if (btn) {
-    btn.innerHTML = isHidden 
-      ? '<i data-lucide="x" style="width:13px;height:13px"></i> Cancel' 
-      : '<i data-lucide="plus" style="width:13px;height:13px"></i> Add Channel';
-    if (window.lucide) window.lucide.createIcons();
-  }
-  if (isHidden) setTimeout(() => document.getElementById('addInput')?.focus(), 50);
+  document.getElementById('addInput')?.focus();
 }
 
 async function doSearchAutocomplete(q) {
@@ -325,42 +361,33 @@ async function toggleTrackSearchResult(channelId) {
 function renderFieldPulseRow() {
   if (!all || all.length < 2) return '';
 
-  let fastestRiser = null, maxAvg = -1;
-  let mostActive = null, maxVids = -1;
-  let quietest = null, maxDays = -1;
+  let mostActive = null, maxVids30 = -1;
+  let hottestCh = null, hottestVid = null, maxVpd = -1;
   const now = Date.now();
 
   all.forEach(ch => {
-    const avg = ch.avg_views_raw || 0;
-    if (avg > maxAvg) { maxAvg = avg; fastestRiser = ch; }
-
     const en = _enrichCache[ch.id];
-    const nVids = en?.vids?.length || (ch.total_videos_raw || 0);
-    if (nVids > maxVids) { maxVids = nVids; mostActive = ch; }
-
-    const lastD = ch.video?.date;
-    const days = lastD ? Math.floor((now - new Date(lastD).getTime()) / 864e5) : 999;
-    if (days > maxDays && lastD) { maxDays = days; quietest = ch; }
+    const v30 = typeof en?.vids30d === 'number' ? en.vids30d : (en?.vids?.filter(v => (now - new Date(v.published_at || v.date).getTime()) <= 30 * 864e5).length || 0);
+    if (v30 > maxVids30) { maxVids30 = v30; mostActive = ch; }
+    (en?.vids || []).forEach(v => {
+      const vpd = viewsPerDay(v.view_count ?? v.views_raw, v.published_at || v.date);
+      if (vpd > maxVpd) { maxVpd = vpd; hottestCh = ch; hottestVid = v; }
+    });
   });
 
   return `
-    <div class="field-pulse-row" style="margin-top:16px;padding:14px 18px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--r-md);font-size:13px;color:var(--text-2);display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
-      <div>
-        <span style="color:var(--text-3);font-size:12px">Fastest riser:</span>
-        <strong style="color:var(--text-1);font-weight:500;margin-left:4px">${esc(fastestRiser?.name || '—')}</strong>
-        <span style="color:var(--text-3);font-size:12px;margin-left:4px">(${esc(fastestRiser?.avg_views || '0')} avg)</span>
+    <div class="cohort-pill-strip">
+      <div class="cohort-stat-pill reveal-card" style="--i: 0">
+        <span>Tracked Cohort</span>
+        <strong>${all.length} creator${all.length === 1 ? '' : 's'} benchmarked</strong>
       </div>
-      <div style="width:1px;height:14px;background:var(--border)"></div>
-      <div>
-        <span style="color:var(--text-3);font-size:12px">Most active:</span>
-        <strong style="color:var(--text-1);font-weight:500;margin-left:4px">${esc(mostActive?.name || '—')}</strong>
-        <span style="color:var(--text-3);font-size:12px;margin-left:4px">(${maxVids} uploads)</span>
+      <div class="cohort-stat-pill reveal-card" style="--i: 1">
+        <span>Most Active (30d)</span>
+        <strong>${esc(mostActive?.name || '—')} ${maxVids30 > 0 ? `(${maxVids30} uploads)` : ''}</strong>
       </div>
-      <div style="width:1px;height:14px;background:var(--border)"></div>
-      <div>
-        <span style="color:var(--text-3);font-size:12px">Quietest:</span>
-        <strong style="color:var(--text-1);font-weight:500;margin-left:4px">${esc(quietest?.name || '—')}</strong>
-        <span style="color:var(--text-3);font-size:12px;margin-left:4px">(${maxDays > 0 && maxDays < 900 ? maxDays + 'd ago' : 'inactive'})</span>
+      <div class="cohort-stat-pill reveal-card" style="--i: 2">
+        <span>Fastest Recent Video</span>
+        <strong>${hottestVid ? `${esc(hottestCh.name)} · ${fmtN(maxVpd)}/day` : 'Refreshing telemetry…'}</strong>
       </div>
     </div>`;
 }
@@ -372,93 +399,75 @@ function renderCompetitorActivityFeed() {
   const drops = [];
   competitors.forEach(ch => {
     const en = _enrichCache[ch.id];
-    if (en && en.vids && en.vids.length > 0) {
-      en.vids.forEach(vid => {
-        drops.push({
-          ch,
-          vid,
-          published: new Date(vid.published_at || vid.date || 0).getTime()
-        });
+    const base = Math.max(en?.medianViews || ch.avg_views_raw || 1, 1);
+    (en?.vids || []).forEach(vid => {
+      const vc = parseInt(vid.view_count ?? vid.views_raw ?? 0) || 0;
+      drops.push({
+        ch,
+        vid,
+        base,
+        vc,
+        ratio: vc / base,
+        published: new Date(vid.published_at || vid.date || 0).getTime()
       });
-    }
+    });
   });
 
   drops.sort((a, b) => b.published - a.published);
-  const topDrops = drops.slice(0, 8);
+  const topDrops = drops.slice(0, 6);
 
   return `
-    <div class="card" style="margin-top:20px;padding:20px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border)">
-        <div style="display:flex;align-items:center;gap:8px">
-          <i data-lucide="radio" style="width:16px;height:16px;color:var(--accent)"></i>
-          <span style="font-size:14px;font-weight:600;color:var(--text-1)">Recent Competitor Drops</span>
-        </div>
-        <span style="font-size:12px;color:var(--text-3)">Latest videos across tracked niche</span>
+    <div class="section-head">
+      <div>
+        <h2 class="section-title scroll-text">Recent Competitor <span class="serif-em">Releases</span></h2>
+        <p class="section-sub scroll-fill-text">Latest uploads from tracked creators with breakout indicators.</p>
       </div>
+    </div>
+    ${!topDrops.length ? `
+      <div class="card" style="padding:24px;text-align:center;color:var(--text-3);font-size:13px">Loading recent uploads…</div>` : `
+      <div class="vid-card-grid">
+        ${topDrops.map((item, idx) => {
+          const v = item.vid;
+          const ch = item.ch;
+          const vid = v.id || v.video_id || '';
+          const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
+          const days = Math.max(1, (Date.now() - item.published) / 864e5);
+          const vpd = Math.round(item.vc / days);
+          const pillClass = item.ratio >= 1.8 ? 'breakout' : item.ratio >= 1.25 ? 'above' : 'steady';
+          const pillLabel = item.ratio >= 1.25 ? `${item.ratio.toFixed(1)}× usual` : 'Steady';
 
-      ${!topDrops.length ? `
-        <div style="color:var(--text-3);font-size:12.5px;padding:24px 0;text-align:center">
-          Loading competitor telemetry…
-        </div>` : `
-        <div style="display:flex;flex-direction:column;gap:4px">
-          ${topDrops.map(item => {
-            const v = item.vid;
-            const ch = item.ch;
-            const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
-            const pub = item.published;
-            const days = Math.max(0.04, (Date.now() - pub) / 864e5);
-            const vpd = Math.round(vc / days);
-
-            const chBase = Math.max(ch.avg_views_raw || 1, 1);
-            const baseVpd = Math.max(1, chBase / 30);
-            const rawVrpi = vpd / baseVpd;
-            const isBreakout = (days <= 14) && (rawVrpi >= 2.5);
-            const isSpike = !isBreakout && (rawVrpi >= 1.5) && (days <= 21);
-
-            let outlierBadge = '';
-            if (isBreakout) {
-              outlierBadge = `<span class="badge" style="background:rgba(239,68,68,0.14);color:#ef4444;border:1px solid rgba(239,68,68,0.3);font-size:10px;font-weight:600;display:inline-flex;align-items:center;gap:3px;margin-left:6px"><i data-lucide="flame" style="width:11px;height:11px"></i> ${rawVrpi.toFixed(1)}× Outlier</span>`;
-            } else if (isSpike) {
-              outlierBadge = `<span class="badge" style="background:rgba(234,179,8,0.14);color:#eab308;border:1px solid rgba(234,179,8,0.3);font-size:10px;font-weight:500;display:inline-flex;align-items:center;gap:3px;margin-left:6px"><i data-lucide="zap" style="width:11px;height:11px"></i> ${rawVrpi.toFixed(1)}× Vel</span>`;
-            }
-
-            return `
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--border)">
-                <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
-                  <a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" style="flex-shrink:0;position:relative;display:block">
-                    <img src="${esc(proxyImg(v.thumb || v.thumbnail_url || ''))}" style="width:72px;height:40px;border-radius:4px;object-fit:cover;background:var(--surface-2)" alt="" onerror="this.style.opacity='.3'">
-                    ${isBreakout ? `<span style="position:absolute;bottom:2px;right:2px;background:rgba(0,0,0,0.85);color:#ef4444;font-size:9px;font-weight:700;padding:1px 3px;border-radius:2px;line-height:1">🔥 ${rawVrpi.toFixed(1)}×</span>` : ''}
-                  </a>
-                  <div style="min-width:0">
-                    <div style="display:flex;align-items:center;gap:4px">
-                      <a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" style="font-size:13px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;text-decoration:none" title="${esc(v.title)}">
-                        ${esc(v.title)}
-                      </a>
-                      ${outlierBadge}
-                    </div>
-                    <div style="font-size:11.5px;color:var(--text-3);margin-top:2px;display:flex;align-items:center;gap:6px">
-                      <span style="color:var(--text-2);font-weight:500;cursor:pointer" onclick="openDeepDive('${esc(ch.id)}')">${esc(ch.name)}</span>
-                      <span>·</span>
-                      <span class="num">${fmtN(vc)} views</span>
-                      <span>·</span>
-                      <span style="color:var(--accent);font-weight:500">+${fmtN(vpd)}/d</span>
-                      <span>·</span>
-                      <span>${ago(v.published_at || v.date)}</span>
-                    </div>
-                  </div>
+          return `
+            <article class="vid-card spot-card reveal-card" style="--i: ${idx}">
+              <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
+                <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+                <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
+                <span class="vid-perf-pill ${pillClass}">${pillLabel}</span>
+                ${v.duration ? `<span class="vid-dur-pill">${esc(v.duration)}</span>` : ''}
+              </a>
+              <div class="vid-card-body">
+                <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(v.title)}">${esc(v.title)}</a>
+                <div class="vid-card-meta">
+                  <span style="cursor:pointer;color:var(--text-2)" onclick="openDeepDive('${esc(ch.id)}')">${esc(ch.name)}</span>
+                  <span class="mono">${fmtN(item.vc)} · ${ago(v.published_at || v.date)}</span>
                 </div>
-                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-                  <button class="icon-btn" onclick="openDeepDive('${esc(ch.id)}')" title="Inspect Channel" style="width:28px;height:28px">
-                    <i data-lucide="compass" style="width:13px;height:13px"></i>
-                  </button>
-                  <a class="icon-btn" href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" title="Watch on YouTube" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center">
-                    <i data-lucide="external-link" style="width:13px;height:13px"></i>
-                  </a>
+                <div class="vid-card-actions">
+                  <span class="mono" style="font-size:11.5px;color:var(--amber)">+${fmtN(vpd)}/day</span>
+                  <button type="button" class="btn btn-gh btn-sm" style="padding:4px 9px;font-size:11px" onclick="openDeepDive('${esc(ch.id)}')">Inspect →</button>
                 </div>
-              </div>`;
-          }).join('')}
-        </div>`}
-    </div>`;
+              </div>
+            </article>`;
+        }).join('')}
+      </div>`}`;
+}
+
+function applyNicheStarter(query) {
+  const inp = document.getElementById('addInput');
+  if (!inp) return;
+  inp.value = query;
+  inp.focus();
+  if (typeof doAddAutocomplete === 'function') {
+    doAddAutocomplete(query);
+  }
 }
 
 /* Autocomplete for inline Add Panel on My Channels */

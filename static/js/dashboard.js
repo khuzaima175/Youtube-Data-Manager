@@ -48,84 +48,128 @@ function genInsights(me, allChannels) {
 
 /* ── 00b. Next Best Action Engine ─────────────────────────────────────────── */
 function genNextBestAction(primary, allChannels) {
-  const lastActed = getNBALastActed();
+  const cleanTopics = _topicCache.topics.size
+    ? [..._topicCache.topics.values()]
+        .filter(t => t.n >= 2 && (!primary || (t.channels || []).some(id => id !== primary.id)))
+        .sort((a, b) => (b.blueOceanScore || 0) - (a.blueOceanScore || 0) || (b.avgViews || 0) - (a.avgViews || 0))
+    : [];
 
-  // Priority 1: Timing × Topic Synergy
-  const bestSlots = typeof getBestPostingSlots === 'function' ? getBestPostingSlots(primary?.id) : [];
-  const hotTopics = _topicCache.topics.size ? [..._topicCache.topics.values()].sort((a, b) => b.n - a.n) : [];
-  const topTopic = hotTopics[0]?.name || null;
+  const untapped = cleanTopics.find(t => !(_topicCache.perChannel.get(primary?.id)?.get(t.topic)?.n));
+  if (untapped) {
+    const label = capWords(untapped.topic);
+    return {
+      id: 'nba_untapped_' + untapped.topic,
+      kicker: 'Untapped Opportunity',
+      title: `Explore "${label}" next`,
+      sub: `${untapped.channels?.length || 1} tracked creator${(untapped.channels?.length || 1) === 1 ? ' averages' : 's average'} ${fmtN(untapped.avgViews)} views on "${label}" while your channel hasn't covered it yet.`,
+      examples: (untapped.examples || []).slice(0, 2),
+      topic: untapped.topic,
+      actionText: 'Craft Title in Studio',
+      actionFn: `openTitleLabWithTopic('${esc(untapped.topic)}')`
+    };
+  }
 
-  const cand1 = {
-    id: 'nba_timing_topic',
-    type: 'Timing Synergy',
-    icon: 'sparkles',
-    title: topTopic ? `Drop "${topTopic}" in your Peak Slot` : 'Peak Publishing Window Detected',
-    sub: bestSlots.length ? `Audience is most receptive ${bestSlots[0].day} at ${bestSlots[0].hour}:00.` : 'High viewer surge window detected across your niche cohort.',
-    whyLink: `openDeepDive('${primary?.id || ""}', 'timing')`,
-    actionText: 'Plan in Studio',
-    actionFn: `addNBAToPipeline('${esc(topTopic || "Peak Slot Upload")}', 'Timing Synergy', 'nba_timing_topic')`
-  };
+  // Fallback to strongest competitor breakout video
+  let hotVid = null, hotCh = null, hotRatio = 0;
+  allChannels.filter(c => !c.is_primary).forEach(ch => {
+    const en = _enrichCache[ch.id];
+    const base = Math.max(en?.medianViews || ch.avg_views_raw || 1, 1);
+    (en?.vids || []).forEach(v => {
+      const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+      const ratio = vc / base;
+      if (ratio > hotRatio) {
+        hotRatio = ratio;
+        hotVid = v;
+        hotCh = ch;
+      }
+    });
+  });
 
-  // Priority 2: Gap Attack Opportunity
-  const gapTopic = hotTopics.find(t => !t.channelCounts?.[primary?.id] && t.n >= 2);
-  const cand2 = {
-    id: 'nba_gap_attack',
-    type: 'Topic Gap',
-    icon: 'sparkles',
-    title: gapTopic ? `Unclaimed Niche Topic: "${gapTopic.name}"` : 'Topic Gap Attack Opportunity',
-    sub: 'Competitors are gaining traction on this topic while your catalog has 0 coverage.',
-    whyLink: `sp('topics')`,
-    actionText: 'Plan in Studio',
-    actionFn: `addNBAToPipeline('${esc(gapTopic?.name || "Topic Gap")}', 'Topic Gap', 'nba_gap_attack')`
-  };
+  if (hotVid && hotCh) {
+    const tok = (typeof topicTokens === 'function' ? topicTokens(hotVid.title || '')[0] : '') || '';
+    return {
+      id: 'nba_breakout',
+      kicker: 'Niche Breakout',
+      title: `${hotCh.name} just hit ${hotRatio.toFixed(1)}× usual views`,
+      sub: `"${hotVid.title}" pulled ${fmtN(hotVid.view_count ?? hotVid.views_raw)} views (${ago(hotVid.published_at || hotVid.date)}).`,
+      examples: [{ ...hotVid, channelName: hotCh.name }],
+      topic: tok,
+      actionText: tok ? `Draft "${capWords(tok)}" in Studio` : 'Open Title Studio',
+      actionFn: tok ? `openTitleLabWithTopic('${esc(tok)}')` : `sp('studio')`
+    };
+  }
 
-  // Priority 3: Cadence Alert
-  const enrichData = _enrichCache[primary?.id];
-  const lastVid = enrichData?.latestVideo;
-  const daysSince = lastVid ? Math.floor((Date.now() - new Date(lastVid.published_at || lastVid.date).getTime()) / 864e5) : 0;
-  const cand3 = {
-    id: 'nba_cadence_alert',
-    type: 'Cadence Rhythm',
-    icon: 'sparkles',
-    title: daysSince >= 7 ? `Upload overdue (${daysSince}d since last drop)` : 'Maintain Upload Rhythm',
-    sub: daysSince >= 7 ? 'Cohort upload velocity is outpacing your current release cadence.' : 'You are sustaining steady momentum across your niche cohort.',
-    whyLink: `openDeepDive('${primary?.id || ""}', 'overview')`,
-    actionText: 'Plan in Studio',
-    actionFn: `addNBAToPipeline('Next High-Impact Upload', 'Cadence Rhythm', 'nba_cadence_alert')`
-  };
-
-  // Priority 4: Evergreen Fallback
-  const fallback = {
-    id: 'nba_evergreen',
-    type: 'Title Optimization',
-    icon: 'sparkles',
-    title: 'Plan next high-leverage title in Studio',
-    sub: 'Test title concepts and keyword formulations against niche benchmarks.',
-    whyLink: `sp('studio')`,
-    actionText: 'Open Studio',
+  return {
+    id: 'nba_studio',
+    kicker: 'Ready to Create',
+    title: 'Sculpt your next video title',
+    sub: 'Test hooks before the 50-character mobile cutoff and save concepts to your production pipeline.',
+    examples: [],
+    topic: '',
+    actionText: 'Open Title Studio',
     actionFn: `sp('studio')`
   };
-
-  const candidates = [cand1, cand2, cand3].filter(c => !nbaDismissed.has(c.id) && c.id !== lastActed);
-  return candidates[0] || fallback;
-}
-
-function addNBAToPipeline(title, tag, actionId) {
-  if (typeof createPipelineCard === 'function') {
-    createPipelineCard({
-      title: title || 'New Video Concept',
-      stage: 'idea',
-      tag: tag || 'Opportunity',
-      notes: 'Prescribed from Next Best Action engine'
-    });
-  }
-  if (actionId) setNBALastActed(actionId);
-  toast(`Added "${title}" to Studio Pipeline!`, 's');
-  sp('studio');
 }
 
 let dashChartInstance = null;
 let currentChartMetric = 'views';
+
+function _renderNicheBreakoutsHtml(primary) {
+  const competitors = all.filter(c => c.id !== primary?.id);
+  const candidates = [];
+  const now = Date.now();
+  competitors.forEach(ch => {
+    const en = _enrichCache[ch.id];
+    const base = Math.max(en?.medianViews || ch.avg_views_raw || 1, 1);
+    (en?.vids || []).forEach(v => {
+      const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+      const pubMs = new Date(v.published_at || v.date || 0).getTime();
+      const ageDays = Math.max(1, (now - pubMs) / 864e5);
+      const ratio = vc / base;
+      if (ageDays <= 45 && ratio >= 1.25 && vc > 0) {
+        candidates.push({ ch, v, vc, ratio, vpd: Math.round(vc / ageDays), pubMs });
+      }
+    });
+  });
+  candidates.sort((a, b) => b.ratio - a.ratio || b.vpd - a.vpd);
+  const top = candidates.slice(0, 3);
+  if (!top.length) {
+    return `
+      <div class="card reveal" style="--i: 0;padding:24px;text-align:center;color:var(--text-3);font-size:13px">
+        Refresh competitors to spot recent breakout uploads in your niche.
+      </div>`;
+  }
+  return `
+    <div class="vid-card-grid">
+      ${top.map((item, idx) => {
+        const vid = item.v.id || item.v.video_id || '';
+        const url = item.v.url || `https://www.youtube.com/watch?v=${vid}`;
+        const tok = (typeof topicTokens === 'function' ? topicTokens(item.v.title || '')[0] : '') || '';
+        return `
+          <article class="vid-card spot-card reveal-card" style="--i: ${idx}">
+            <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
+              <img src="${esc(ytThumb(item.v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+              <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
+              <span class="vid-perf-pill breakout">${item.ratio.toFixed(1)}× usual</span>
+              ${item.v.duration ? `<span class="vid-dur-pill">${esc(item.v.duration)}</span>` : ''}
+            </a>
+            <div class="vid-card-body">
+              <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(item.v.title)}">${esc(item.v.title)}</a>
+              <div class="vid-card-meta">
+                <span>${esc(item.ch.name)}</span>
+                <span class="mono">${fmtN(item.vc)} views · ${ago(item.v.published_at || item.v.date)}</span>
+              </div>
+              <div class="vid-card-actions">
+                <span style="font-size:11.5px;color:var(--amber);font-weight:600">${fmtN(item.vpd)}/day</span>
+                <button type="button" class="btn btn-gh btn-sm" style="padding:5px 10px;font-size:11.5px" onclick="${tok ? `openTitleLabWithTopic('${esc(tok)}')` : `sp('studio')`}">
+                  Draft Similar →
+                </button>
+              </div>
+            </div>
+          </article>`;
+      }).join('')}
+    </div>`;
+}
 
 async function renderDash() {
   const el = document.getElementById('dashMain');
@@ -136,139 +180,135 @@ async function renderDash() {
 
   if (!primary) {
     el.innerHTML = `
-      <div class="empty card rev in" style="padding:48px 24px;text-align:center;max-width:540px;margin:40px auto">
-        <div class="empty-ico" style="width:48px;height:48px;border-radius:50%;background:var(--surface-2);display:flex;align-items:center;justify-content:center;margin:0 auto 16px"><i data-lucide="tv" style="width:24px;height:24px;color:var(--text-2)"></i></div>
-        <h3 style="font-size:16px;font-weight:600;color:var(--text-1);margin-bottom:8px">No Tracked Channels Yet</h3>
-        <p style="color:var(--text-3);font-size:13px;line-height:1.5;margin-bottom:20px">Add your primary YouTube channel or competitor channels to benchmark performance and detect topic overlap.</p>
-        <button class="btn btn-acc" onclick="sp('channels')"><i data-lucide="plus" style="width:14px;height:14px"></i> Add Channels</button>
+      <div class="cinema-hero">
+        <img class="cinema-hero-bg" src="static/img/hero-cinema-backdrop.jpg" alt="" />
+        <div class="cinema-hero-content">
+          <div class="cinema-kicker"><span class="live-dot"></span> Creator Studio</div>
+          <h1 class="cinema-title">Your <span class="serif-em">next</span> video starts here</h1>
+          <p class="cinema-sub">Track your channel alongside creators serving a similar audience to spot breakout ideas and sharpen every title.</p>
+        </div>
+        <div class="cinema-hero-actions">
+          <button class="btn btn-acc" onclick="sp('channels')"><i data-lucide="plus" style="width:15px;height:15px"></i> Add Your Channel</button>
+        </div>
       </div>`;
     if (window.lucide) window.lucide.createIcons();
+    if (window.Reveal) window.Reveal.init();
     return;
   }
 
   const primaryEnrich = await enrich(primary.id) || {};
-  
-  // Background enrich competitor channels so topic radar populates smoothly
-  all.forEach(c => {
-    if (c.id !== primary.id && !_enrichCache[c.id]) {
-      enrich(c.id).then(() => {
-        buildTopicCache();
-      }).catch(() => {});
+
+  // Background enrich competitor channels so breakouts and ideas populate smoothly
+  Promise.all(
+    all.filter(c => c.id !== primary.id && !_enrichCache[c.id]).map(c => enrich(c.id).catch(() => null))
+  ).then((results) => {
+    if (results.some(Boolean)) {
+      buildTopicCache(true);
+      const breakoutsEl = document.getElementById('dashBreakoutsGrid');
+      if (breakoutsEl) {
+        breakoutsEl.innerHTML = _renderNicheBreakoutsHtml(primary);
+        if (window.lucide) window.lucide.createIcons();
+        if (window.Reveal) window.Reveal.init();
+      }
     }
   });
 
-  const subRaw = primary.subscribers_raw || 0;
-  const totSubs = all.reduce((s, c) => s + (c.subscribers_raw || 0), 0);
-  const myShare = (totSubs > 0) ? (((subRaw) / totSubs) * 100).toFixed(1) + '%' : '—';
-  
+  buildTopicCache();
+
   const sortedSubs = [...all].sort((a, b) => (b.subscribers_raw || 0) - (a.subscribers_raw || 0));
   const subRank = sortedSubs.findIndex(c => c.id === primary.id) + 1;
 
   const vids = primaryEnrich.vids || [];
   const lastVid = vids[0] || primaryEnrich.latestVideo;
   const daysSince = lastVid ? Math.floor((Date.now() - new Date(lastVid.published_at || lastVid.date).getTime()) / 864e5) : 0;
-  const now = Date.now();
-  const vids30d = vids.filter(v => (now - new Date(v.published_at || v.date).getTime()) <= 30 * 864e5).length;
+  const vids30d = typeof primaryEnrich.vids30d === 'number'
+    ? primaryEnrich.vids30d
+    : vids.filter(v => (Date.now() - new Date(v.published_at || v.date).getTime()) <= 30 * 864e5).length;
+  const typicalViews = primaryEnrich.medianViews || primary.avg_views_raw || 0;
 
-  // Next Best Action prescription
   const nba = genNextBestAction(primary, all);
 
-  // 1. Executive Hero Header
+  // 1. Cinema Editorial Hero Banner
   const heroHtml = `
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap">
-      <div style="display:flex;align-items:center;gap:12px;cursor:pointer" onclick="openDeepDive('${esc(primary.id)}')">
-        ${primary.logo_url
-          ? `<img src="${esc(proxyImg(primary.logo_url))}" style="width:40px;height:40px;border-radius:50%;object-fit:cover" alt="">`
-          : `<div style="width:40px;height:40px;border-radius:50%;background:var(--surface-3);color:var(--text-1);font-weight:600;display:flex;align-items:center;justify-content:center;font-size:15px">${(primary.name || '?')[0].toUpperCase()}</div>`}
-        <div>
-          <div style="display:flex;align-items:center;gap:8px">
-            <span style="font-size:16px;font-weight:600;color:var(--text-1)">${esc(primary.name)}</span>
-            <span style="font-size:11px;color:var(--accent);font-weight:500">(Primary)</span>
-          </div>
-          <div style="font-size:12px;color:var(--text-3);margin-top:2px">
-            ${primary.handle ? `<span>${esc(primary.handle)}</span> · ` : ''}
-            <span>Rank #${subRank} of ${all.length} in cohort</span>
+    <section class="cinema-hero">
+      <img class="cinema-hero-bg" src="static/img/hero-cinema-backdrop.jpg" alt="" />
+      <div class="cinema-hero-content">
+        <div class="cinema-kicker">
+          <span class="live-dot"></span>
+          <span>Studio Command Center · Updated ${ago(lastRefreshedTs)}</span>
+        </div>
+        <div class="cinema-avatar-wrap">
+          ${primary.logo_url
+            ? `<img class="cinema-avatar" src="${esc(proxyImg(primary.logo_url))}" alt="${esc(primary.name)}">`
+            : `<div class="cinema-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:700">${(primary.name || '?')[0].toUpperCase()}</div>`}
+          <div>
+            <h1 class="cinema-title">${esc(primary.name)} <span class="serif-em">Studio</span></h1>
+            <p class="cinema-sub">${primary.handle ? `${esc(primary.handle)} · ` : ''}Tracking ${all.length} channel${all.length === 1 ? '' : 's'} · Ranked #${subRank} by subscribers</p>
           </div>
         </div>
       </div>
-
-      <div style="display:flex;align-items:center;gap:8px">
-        <button class="btn btn-gh btn-sm" onclick="refreshOne('${primary.id}').then(()=>renderDash())">
-          <i data-lucide="refresh-cw" style="width:13px;height:13px"></i> Sync
+      <div class="cinema-hero-actions">
+        <button class="btn btn-gh btn-sm" onclick="refreshOne('${esc(primary.id)}').then(()=>renderDash())">
+          <i data-lucide="refresh-cw" style="width:14px;height:14px"></i> Sync Channel
         </button>
-        <button class="btn btn-gh btn-sm" onclick="openDeepDive('${esc(primary.id)}')">
-          <i data-lucide="compass" style="width:13px;height:13px"></i> Channel Deep Dive
+        <button class="btn btn-acc btn-sm" onclick="openDeepDive('${esc(primary.id)}')">
+          <i data-lucide="compass" style="width:14px;height:14px"></i> Inspect Channel
         </button>
       </div>
-    </div>`;
+    </section>`;
 
-  // 1. 4 KPI Cards (Row 1)
+  // 2. 4 Honest KPI Cards
   const kpiHtml = `
-    <div class="dash-kpi-grid" style="margin-bottom:24px">
-      <!-- KPI 1: Subscribers -->
-      <div class="kpi-card reveal" style="--i: 0" data-tip="subscribers">
+    <div class="dash-kpi-grid" style="margin-bottom:22px">
+      <div class="kpi-card spot-card reveal-card" style="--i: 0">
         <div class="kpi-hdr">
           <span>Subscribers</span>
           <i data-lucide="users" style="width:14px;height:14px;color:var(--text-3)"></i>
         </div>
         <div class="kpi-val" id="kpiValSubs">${esc(primary.subscribers)}</div>
-        <div class="kpi-foot">
-          <span>Rank #${subRank} of ${all.length} in cohort</span>
-        </div>
+        <div class="kpi-foot"><span>Rank #${subRank} of ${all.length} tracked</span></div>
       </div>
 
-      <!-- KPI 2: Total Views / 30d Velocity -->
-      <div class="kpi-card reveal" style="--i: 1" data-tip="views_velocity">
+      <div class="kpi-card spot-card reveal-card" style="--i: 1">
         <div class="kpi-hdr">
-          <span>30-Day Views Velocity</span>
+          <span>Typical Video Views</span>
+          <i data-lucide="bar-chart-2" style="width:14px;height:14px;color:var(--accent)"></i>
+        </div>
+        <div class="kpi-val" id="kpiValTypical">${fmtN(typicalViews)}</div>
+        <div class="kpi-foot"><span>Median of recent long-form uploads</span></div>
+      </div>
+
+      <div class="kpi-card spot-card reveal-card" style="--i: 2">
+        <div class="kpi-hdr">
+          <span>Lifetime Views</span>
           <i data-lucide="eye" style="width:14px;height:14px;color:var(--text-3)"></i>
         </div>
         <div class="kpi-val" id="kpiValViews">${esc(primary.total_views)}</div>
-        <div class="kpi-foot">
-          <span style="color:${(primaryEnrich.momDelta || 0) >= 0 ? 'var(--pos)' : 'var(--neg)'}">${fmtDelta(primaryEnrich.momDelta || 0)} 30d velocity</span>
-        </div>
+        <div class="kpi-foot"><span>Across ${esc(primary.total_videos || 'all')} published videos</span></div>
       </div>
 
-      <!-- KPI 3: Upload Cadence -->
-      <div class="kpi-card reveal" style="--i: 2" data-tip="cadence">
+      <div class="kpi-card spot-card reveal-card" style="--i: 3">
         <div class="kpi-hdr">
-          <span>Upload Cadence</span>
-          <i data-lucide="clock" style="width:14px;height:14px;color:var(--text-3)"></i>
+          <span>Upload Rhythm</span>
+          <i data-lucide="calendar" style="width:14px;height:14px;color:var(--amber)"></i>
         </div>
         <div class="kpi-val">${daysSince === 0 ? 'Today' : `${daysSince}d ago`}</div>
-        <div class="kpi-foot">
-          <span>${vids30d} ${vids30d === 1 ? 'upload' : 'uploads'} in last 30 days</span>
-        </div>
-      </div>
-
-      <!-- KPI 4: Niche Share -->
-      <div class="kpi-card reveal" style="--i: 3" data-tip="niche_share">
-        <div class="kpi-hdr">
-          <span>Niche Share</span>
-          <i data-lucide="pie-chart" style="width:14px;height:14px;color:var(--text-3)"></i>
-        </div>
-        <div class="kpi-val">${myShare}</div>
-        <div class="kpi-foot">
-          <span>of cohort combined audience</span>
-        </div>
+        <div class="kpi-foot"><span>${vids30d} ${vids30d === 1 ? 'upload' : 'uploads'} in last 30 days</span></div>
       </div>
     </div>`;
 
-  // 2. Main Row: Performance Trajectory Chart (2/3) + Next Step Card (1/3)
+  // 3. Main Asymmetric Row (65% Chart / 35% Smart Next Move)
   const mainRowHtml = `
-    <div class="overview-main">
-      <!-- 2/3 Width Chart Card -->
-      <div class="dash-chart-card reveal" style="--i: 4">
+    <div class="studio-grid-main">
+      <div class="dash-chart-card spot-card reveal-card" style="--i: 2">
         <div class="dash-chart-hdr">
           <div class="dash-chart-title">
             <i data-lucide="trending-up" style="width:16px;height:16px;color:var(--accent)"></i>
-            <span>Performance Trajectory</span>
+            <span>Recent Upload Performance</span>
           </div>
-          <div style="display:flex;align-items:center;gap:8px">
-            <div class="race-seg">
-              <button class="race-seg-btn ${currentChartMetric === 'views' ? 'on' : ''}" onclick="toggleDashChartMetric('views')">Views Velocity</button>
-              <button class="race-seg-btn ${currentChartMetric === 'cadence' ? 'on' : ''}" onclick="toggleDashChartMetric('cadence')">Upload Cadence</button>
-            </div>
+          <div class="race-seg">
+            <button class="race-seg-btn ${currentChartMetric === 'views' ? 'on' : ''}" onclick="toggleDashChartMetric('views')">Views</button>
+            <button class="race-seg-btn ${currentChartMetric === 'cadence' ? 'on' : ''}" onclick="toggleDashChartMetric('cadence')">Uploads / Month</button>
           </div>
         </div>
         <div class="chart-canvas-wrap">
@@ -276,67 +316,80 @@ async function renderDash() {
         </div>
       </div>
 
-      <!-- 1/3 Width Next Step Card -->
-      <div class="next-step-card reveal" style="--i: 4">
+      <div class="next-step-card spot-card reveal-card" style="--i: 3;padding:22px;display:flex;flex-direction:column;justify-content:space-between;gap:16px">
         <div>
           <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px">
-            <div style="width:28px;height:28px;border-radius:var(--r-sm);background:rgba(102,114,245,0.12);color:var(--accent);display:flex;align-items:center;justify-content:center;flex-shrink:0">
-              <i data-lucide="sparkles" style="width:15px;height:15px"></i>
-            </div>
-            <span style="font-size:13px;font-weight:600;color:var(--text-1)">Next Step</span>
+            <span style="padding:3px 9px;border-radius:999px;background:var(--accent-soft);color:#fda4af;border:1px solid rgba(255,59,48,0.3);font-size:11px;font-weight:600">${esc(nba.kicker)}</span>
           </div>
-          <div style="font-size:14px;font-weight:500;color:var(--text-1);line-height:1.45;margin-bottom:8px">
-            ${esc(nba.title)}
-          </div>
-          <div style="font-size:12.5px;color:var(--text-3);line-height:1.45;margin-bottom:14px">
-            ${esc(nba.sub)}
-          </div>
-          <a href="javascript:void(0)" onclick="${nba.whyLink}" style="font-size:12px;color:var(--accent);text-decoration:underline;display:inline-flex;align-items:center;gap:4px">
-            Why? Learn more →
-          </a>
+          <h3 style="font-size:18px;font-weight:700;color:var(--text-1);line-height:1.28;margin-bottom:8px;letter-spacing:-0.02em">${esc(nba.title)}</h3>
+          <p style="font-size:13px;color:var(--text-2);line-height:1.55;margin-bottom:12px">${esc(nba.sub)}</p>
+          ${nba.examples?.length ? `
+            <div style="display:flex;flex-direction:column;gap:6px">
+              ${nba.examples.map(ex => {
+                const vid = ex.id || ex.video_id || '';
+                const url = ex.url || `https://www.youtube.com/watch?v=${vid}`;
+                return `<a class="idea-ex-link" href="${esc(url)}" target="_blank" rel="noopener">
+                  <div class="idea-ex-thumb"><img src="${esc(ytThumb(ex))}" alt="" onerror="ytThumbError(this, '${esc(vid)}')"></div>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:11.5px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(ex.title)}</div>
+                    <div style="font-size:10.5px;color:var(--text-3)">${fmtN(ex.view_count ?? ex.views_raw)} views</div>
+                  </div>
+                </a>`;
+              }).join('')}
+            </div>` : ''}
         </div>
-        <button class="btn btn-acc" style="width:100%" onclick="${nba.actionFn}">
-          <i data-lucide="arrow-right" style="width:14px;height:14px"></i>
-          ${esc(nba.actionText)}
-        </button>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <button type="button" class="btn btn-acc" style="width:100%" onclick="${nba.actionFn}">
+            <span>${esc(nba.actionText)}</span>
+            <i data-lucide="arrow-right" style="width:14px;height:14px"></i>
+          </button>
+          <button type="button" class="btn btn-gh btn-sm" style="width:100%" onclick="openChannelCoachModal()">
+            <i data-lucide="bot" style="width:14px;height:14px;color:var(--accent)"></i>
+            <span>Ask AI Coach: What Should I Upload Next?</span>
+          </button>
+        </div>
       </div>
     </div>`;
 
-  // 3. Row 3: Your Recent Uploads (5 rows max)
+  // 4. Scroll-Revealed Niche Breakouts Section
+  const breakoutsHtml = `
+    <div class="section-head">
+      <div>
+        <h2 class="section-title scroll-text">Breaking Out Across <span class="serif-em">Your Niche</span></h2>
+        <p class="section-sub scroll-fill-text">Recent competitor videos outperforming their usual channel baseline — click to watch or draft a fresh angle.</p>
+      </div>
+      <button class="btn btn-gh btn-sm" onclick="sp('radar')">Explore All Ideas →</button>
+    </div>
+    <div id="dashBreakoutsGrid">${_renderNicheBreakoutsHtml(primary)}</div>`;
+
+  // 5. Scroll-Revealed Recent Uploads Grid
   const activityHtml = `
-    <div class="card reveal" style="--i: 5;padding:20px;margin-bottom:24px">
-      <div style="display:flex;align-items:center;justify-content:space-between;padding-bottom:14px;border-bottom:1px solid var(--border);margin-bottom:14px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <i data-lucide="play-circle" style="width:16px;height:16px;color:var(--accent)"></i>
-          <span style="font-size:14px;font-weight:600;color:var(--text-1)">Your Recent Uploads</span>
-        </div>
-        <button class="btn btn-gh btn-sm" onclick="openDeepDive('${esc(primary.id)}', 'videos')">
-          All Videos <i data-lucide="arrow-right" style="width:12px;height:12px"></i>
-        </button>
+    <div class="section-head">
+      <div>
+        <h2 class="section-title scroll-text">Your Recent <span class="serif-em">Uploads</span></h2>
+        <p class="section-sub scroll-fill-text">Every latest release benchmarked against your own median performance.</p>
       </div>
-      <div id="dashRecentUploads">
-        <div style="display:flex;flex-direction:column;gap:8px;padding:8px 0">
-          <div class="skel" style="height:44px;border-radius:var(--r-sm)"></div>
-          <div class="skel" style="height:44px;border-radius:var(--r-sm)"></div>
-          <div class="skel" style="height:44px;border-radius:var(--r-sm)"></div>
-        </div>
-      </div>
+      <button class="btn btn-gh btn-sm" onclick="openDeepDive('${esc(primary.id)}', 'videos')">
+        All Videos <i data-lucide="arrow-right" style="width:13px;height:13px"></i>
+      </button>
+    </div>
+    <div id="dashRecentUploads" class="vid-card-grid">
+      <div class="skel" style="height:230px;border-radius:14px"></div>
+      <div class="skel" style="height:230px;border-radius:14px"></div>
+      <div class="skel" style="height:230px;border-radius:14px"></div>
     </div>`;
 
-  el.innerHTML = heroHtml + kpiHtml + mainRowHtml + activityHtml;
+  el.innerHTML = heroHtml + kpiHtml + mainRowHtml + breakoutsHtml + activityHtml;
 
   if (window.lucide) window.lucide.createIcons();
 
-  // Trigger KPI number count-up tickers
   if (typeof animateValue === 'function') {
     const subsEl = document.getElementById('kpiValSubs');
+    const typEl = document.getElementById('kpiValTypical');
     const viewsEl = document.getElementById('kpiValViews');
-    if (subsEl && primary.subscribers_raw) {
-      animateValue(subsEl, 0, primary.subscribers_raw, 600, (v) => fmtN(v));
-    }
-    if (viewsEl && primary.total_views_raw) {
-      animateValue(viewsEl, 0, primary.total_views_raw, 600, (v) => fmtN(v));
-    }
+    if (subsEl && primary.subscribers_raw) animateValue(subsEl, 0, primary.subscribers_raw, 650, v => fmtN(v));
+    if (typEl && typicalViews) animateValue(typEl, 0, typicalViews, 650, v => fmtN(v));
+    if (viewsEl && primary.total_views_raw) animateValue(viewsEl, 0, primary.total_views_raw, 650, v => fmtN(v));
   }
 
   renderOverviewGrowthChart(primaryEnrich, primary);
@@ -412,8 +465,8 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
   }
 
   const gradient = ctx.createLinearGradient(0, 0, 0, 220);
-  gradient.addColorStop(0, 'rgba(102, 114, 245, 0.14)');
-  gradient.addColorStop(1, 'rgba(102, 114, 245, 0.00)');
+  gradient.addColorStop(0, 'rgba(255, 59, 48, 0.24)');
+  gradient.addColorStop(1, 'rgba(255, 59, 48, 0.00)');
 
   dashChartInstance = new Chart(ctx, {
     type: 'line',
@@ -422,13 +475,13 @@ function renderOverviewGrowthChart(enrichData, primary, animate = true) {
       datasets: [{
         label: currentChartMetric === 'views' ? 'Views' : 'Uploads',
         data: dataPoints,
-        borderColor: '#6672f5',
-        borderWidth: 2,
+        borderColor: '#ff3b30',
+        borderWidth: 2.25,
         backgroundColor: gradient,
         fill: true,
-        tension: 0.35,
-        pointBackgroundColor: '#6672f5',
-        pointBorderColor: '#101216',
+        tension: 0.36,
+        pointBackgroundColor: '#ff3b30',
+        pointBorderColor: '#111114',
         pointBorderWidth: 2,
         pointRadius: 4,
         pointHoverRadius: 6
@@ -1250,53 +1303,44 @@ async function loadDashboardRecentUploads(primaryId) {
       return;
     }
 
-    // Benchmark vs 30-vid average
     const en = _enrichCache[primaryId] || {};
-    const sp30 = en.sp30 || [];
-    const avgViews = sp30.length
-      ? sp30.reduce((a, b) => a + b, 0) / sp30.length
-      : (vids.reduce((a, v) => a + (parseInt(v.view_count ?? v.views_raw ?? 0) || 0), 0) / Math.max(1, vids.length));
+    const typical = en.medianViews || (vids.reduce((a, v) => a + (parseInt(v.view_count ?? v.views_raw ?? 0) || 0), 0) / Math.max(1, vids.length));
 
-    el.innerHTML = vids.slice(0, 5).map(v => {
-      const vc = parseInt(v.view_count ?? v.views_raw ?? 0);
-      const ratio = avgViews > 0 ? (vc / avgViews) : 1;
-      let badgeHtml = '';
-      if (ratio >= 1.3) {
-        badgeHtml = `<span style="font-size:11px;color:var(--pos);font-weight:500">+${((ratio - 1) * 100).toFixed(0)}% vs avg</span>`;
+    el.innerHTML = vids.slice(0, 6).map((v, idx) => {
+      const vc = parseInt(v.view_count ?? v.views_raw ?? 0) || 0;
+      const ratio = typical > 0 ? (vc / typical) : 1;
+      let pillClass = 'steady';
+      let pillLabel = 'Steady';
+      if (ratio >= 1.25) {
+        pillClass = 'above';
+        pillLabel = `Above usual (${ratio.toFixed(1)}×)`;
       } else if (ratio <= 0.7) {
-        badgeHtml = `<span style="font-size:11px;color:var(--neg);font-weight:500">-${((1 - ratio) * 100).toFixed(0)}% vs avg</span>`;
-      } else {
-        badgeHtml = `<span style="font-size:11px;color:var(--text-3)">~ Average</span>`;
+        pillClass = 'below';
+        pillLabel = 'Below usual';
       }
+      const vid = v.id || v.video_id || '';
+      const url = v.url || `https://www.youtube.com/watch?v=${vid}`;
 
       return `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--border)">
-          <div style="display:flex;align-items:center;gap:12px;min-width:0;flex:1">
-            <a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" style="flex-shrink:0">
-              <img src="${esc(proxyImg(v.thumb || v.thumbnail_url || ''))}" style="width:72px;height:40px;border-radius:4px;object-fit:cover;background:var(--surface-2)" alt="" onerror="this.style.opacity='.3'">
-            </a>
-            <div style="min-width:0">
-              <a href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" style="font-size:13px;font-weight:500;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;text-decoration:none" title="${esc(v.title)}">
-                ${esc(v.title)}
-              </a>
-              <div style="font-size:11.5px;color:var(--text-3);margin-top:2px;display:flex;align-items:center;gap:6px">
-                <span class="num" style="color:var(--text-2);font-weight:500">${fmtN(vc)} views</span>
-                <span>·</span>
-                ${badgeHtml}
-                <span>·</span>
-                <span>${ago(v.published_at || v.date)}</span>
-              </div>
+        <article class="vid-card spot-card reveal-card" style="--i: ${idx}">
+          <a class="vid-thumb-box" href="${esc(url)}" target="_blank" rel="noopener">
+            <img src="${esc(ytThumb(v))}" data-vid="${esc(vid)}" alt="" onerror="ytThumbError(this, '${esc(vid)}')">
+            <div class="vid-thumb-fallback"><i data-lucide="film"></i><span>Preview unavailable</span></div>
+            <span class="vid-perf-pill ${pillClass}">${pillLabel}</span>
+            ${v.duration ? `<span class="vid-dur-pill">${esc(v.duration)}</span>` : ''}
+          </a>
+          <div class="vid-card-body">
+            <a class="vid-card-title" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(v.title)}">${esc(v.title)}</a>
+            <div class="vid-card-meta">
+              <span class="mono" style="color:var(--text-1);font-weight:600">${fmtN(vc)} views</span>
+              <span>${ago(v.published_at || v.date)}</span>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-            <a class="icon-btn" href="${esc(v.url || `https://www.youtube.com/watch?v=${v.id || v.video_id}`)}" target="_blank" rel="noopener" title="Watch on YouTube" style="width:28px;height:28px;display:flex;align-items:center;justify-content:center">
-              <i data-lucide="external-link" style="width:13px;height:13px"></i>
-            </a>
-          </div>
-        </div>`;
+        </article>`;
     }).join('');
 
     if (window.lucide) window.lucide.createIcons();
+    if (window.Reveal) window.Reveal.init();
   } catch {
     el.innerHTML = '<div style="color:var(--text-3);font-size:12px;padding:24px 0;text-align:center">Could not load recent uploads.</div>';
   }
@@ -1474,6 +1518,154 @@ async function drawVelocitySvg(box, channels, width, height) {
   } catch {
     box.innerHTML = '<div style="color:var(--t3);font-size:12px">Could not load chart.</div>';
   }
+}
+
+/* ── AI Channel Coach Modal (Overview Co-Pilot) ───────────────────────────── */
+let _coachState = { loading: false, data: null, goal: 'Grow views and subscribers steadily' };
+
+function openChannelCoachModal() {
+  document.getElementById('coachOvrl')?.classList.add('open');
+  document.getElementById('coachModal')?.classList.add('open');
+  renderChannelCoachModalHtml();
+  if (!_coachState.data && !_coachState.loading) {
+    runChannelCoach();
+  }
+}
+
+function closeChannelCoachModal() {
+  document.getElementById('coachOvrl')?.classList.remove('open');
+  document.getElementById('coachModal')?.classList.remove('open');
+}
+
+async function runChannelCoach() {
+  const goalInp = document.getElementById('coachGoalInput');
+  if (goalInp) _coachState.goal = goalInp.value.trim() || _coachState.goal;
+  _coachState.loading = true;
+  renderChannelCoachModalHtml();
+
+  try {
+    const primary = all.find(c => c.is_primary) || all[0];
+    const en = primary ? _enrichCache[primary.id] : null;
+    const topTopics = [...(_topicCache?.topics?.values() || [])]
+      .sort((a, b) => (b.blueOceanScore || 0) - (a.blueOceanScore || 0))
+      .slice(0, 6)
+      .map(t => t.topic);
+
+    const breakouts = [];
+    all.filter(c => c.id !== primary?.id).forEach(ch => {
+      (_enrichCache[ch.id]?.vids || []).slice(0, 3).forEach(v => {
+        if (v.title) breakouts.push(v.title);
+      });
+    });
+
+    _coachState.data = await requestChannelCoach({
+      channel_name: primary?.name || 'New Creator Channel',
+      subscribers: primary?.subscribers || '0',
+      typical_views: en?.medianViews || primary?.avg_views_raw || 0,
+      top_topics: topTopics,
+      breakout_titles: breakouts.slice(0, 5),
+      goal: _coachState.goal
+    });
+  } catch {
+    toast('Could not reach AI Coach', 'e');
+  } finally {
+    _coachState.loading = false;
+    renderChannelCoachModalHtml();
+  }
+}
+
+function saveCoachRecToPipeline(idx) {
+  const rec = _coachState.data?.recommendations?.[idx];
+  if (!rec) return;
+  if (typeof createPipelineCard === 'function') {
+    createPipelineCard({
+      title: rec.title,
+      topic: rec.topic || 'general',
+      stage: 'idea',
+      score: 90,
+      notes: rec.first_line_hook || ''
+    });
+  }
+  toast('Saved idea to My Pipeline!', 's');
+}
+
+function openCoachRecBlueprint(idx) {
+  const rec = _coachState.data?.recommendations?.[idx];
+  if (!rec) return;
+  closeChannelCoachModal();
+  if (typeof _blueprintState !== 'undefined') {
+    _blueprintState.format = ['tutorial', 'story', 'short'].includes(rec.format) ? rec.format : 'tutorial';
+  }
+  if (typeof openBlueprintWithTopic === 'function') {
+    openBlueprintWithTopic(rec.topic || rec.title, rec.title);
+  }
+}
+
+function renderChannelCoachModalHtml() {
+  const el = document.getElementById('coachModalContent');
+  if (!el) return;
+  const aiReady = Boolean(window._aiStatus?.configured);
+  const d = _coachState.data;
+
+  el.innerHTML = `
+    <div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="modal-icon-chip"><i data-lucide="bot" style="width:16px;height:16px"></i></div>
+          <div>
+            <div style="font-size:16px;font-weight:700;color:var(--text-1)">AI Channel Coach</div>
+            <div style="font-size:12px;color:var(--text-3)">3 concrete next uploads tailored to your channel stage and tracked niche</div>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" aria-label="Close AI Coach" onclick="closeChannelCoachModal()">
+          <i data-lucide="x" style="width:15px;height:15px"></i>
+        </button>
+      </div>
+
+      <form onsubmit="event.preventDefault();runChannelCoach()" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">
+        <input id="coachGoalInput" type="text" value="${esc(_coachState.goal)}"
+          placeholder="Your current goal (e.g. Reach first 1K subs, double tutorial views)…"
+          style="flex:1;min-width:220px;padding:9px 12px;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;color:var(--text-1);font-size:13px;outline:none" />
+        <button type="submit" class="btn btn-acc btn-sm" ${_coachState.loading ? 'disabled' : ''}>
+          <i data-lucide="sparkles" style="width:13px;height:13px"></i> ${_coachState.loading ? 'Thinking…' : 'Refresh Plan'}
+        </button>
+        <button type="button" class="btn btn-gh btn-sm" onclick="closeChannelCoachModal();openSettingsModal('ai')">
+          ${aiReady ? 'Gemini AI' : 'Add Gemini Key'}
+        </button>
+      </form>
+
+      <div style="max-height:56vh;overflow-y:auto;padding-right:4px">
+        ${_coachState.loading ? `
+          <div style="padding:44px 16px;text-align:center;color:var(--text-3);display:flex;flex-direction:column;align-items:center;gap:10px">
+            <div class="spin" style="width:24px;height:24px"></div>
+            <div style="font-size:14px;font-weight:600;color:var(--text-1)">Analyzing your niche momentum &amp; opportunities…</div>
+          </div>` : d?.recommendations?.length ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;flex-wrap:wrap">
+            <div style="font-size:13.5px;font-weight:600;color:var(--text-1)">${esc(d.headline || 'Recommended Next Uploads')}</div>
+            <span class="idea-badge ${d.powered_by === 'gemini' ? 'gem' : 'proven'}">${d.powered_by === 'gemini' ? 'Gemini AI' : 'Smart Strategy Brief'}</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:12px">
+            ${d.recommendations.map((rec, idx) => `
+              <div class="coach-rec-card">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+                  <span class="idea-badge rising">${esc(rec.format || 'tutorial')}</span>
+                  <span style="font-size:11.5px;color:var(--text-3)">Topic: ${esc(rec.topic || 'General')}</span>
+                </div>
+                <div style="font-size:15px;font-weight:700;color:var(--text-1);line-height:1.35;margin-bottom:6px">${esc(rec.title)}</div>
+                <p style="font-size:12.5px;color:var(--text-2);line-height:1.5;margin-bottom:8px">${esc(rec.why_now)}</p>
+                <div style="padding:8px 10px;border-radius:8px;background:var(--surface-1);border:1px solid var(--border);font-size:12px;color:var(--text-2);margin-bottom:10px">
+                  <strong style="color:var(--pos)">Hook:</strong> ${esc(rec.first_line_hook)}
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  <button type="button" class="btn btn-acc btn-sm" onclick="openCoachRecBlueprint(${idx})">Build Blueprint →</button>
+                  <button type="button" class="btn btn-gh btn-sm" onclick="saveCoachRecToPipeline(${idx})">Save to Pipeline</button>
+                </div>
+              </div>`).join('')}
+          </div>` : ''}
+      </div>
+    </div>`;
+
+  if (window.lucide) window.lucide.createIcons();
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
