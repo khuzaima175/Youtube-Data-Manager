@@ -2,6 +2,9 @@
 
 A competitive intelligence platform and creative workflow suite for YouTube creators. Built with a **Warm Obsidian & Studio Vermilion** cinema-editorial interface (`#08080a` dark surfaces, `#ff3b30` vermilion accent, `Instrument Serif` + `Plus Jakarta Sans` + tabular `JetBrains Mono` typography, Lucide vector icons, View Transitions, and scroll-reveal motion), a modular **Flask & Vanilla ES6+ JS** architecture, cloud PostgreSQL persistence via **Supabase** (`pgvector` & `HNSW` indexing), optional **Google Gemini AI** co-pilot (`google-genai` SDK), and a hybrid discovery engine combining Google WebSub push feeds with automated polling fallback.
 
+![YT Tracker — Overview Command Center](Assets/Screenshots/Screenshot%20%282521%29.png)
+*Overview command center showing channel KPIs, Recent Upload Performance chart, Untapped Opportunity discovery, and Breaking Out Across Your Niche.*
+
 ---
 
 ## 🌟 Platform Highlights & Hybrid Architecture
