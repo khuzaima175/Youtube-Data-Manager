@@ -96,6 +96,14 @@ def daily_update():
         except Exception as exc:
             errors.append(f"video_snapshots: {exc}")
 
+    # Enrich new hits with Gemini Embedding 2 + 3.5 Flash-Lite tags (safe no-op if no key)
+    ai_enriched = {"embedded": 0, "tagged": 0}
+    try:
+        if channels:
+            ai_enriched = shared.enrich_videos_with_ai(max_embed=128, max_tag=40)
+    except Exception as exc:
+        errors.append(f"ai_enrich: {exc}")
+
     # Rebuild ideas cache
     shared.invalidate_channel_cache()
     payload = shared.get_ideas_payload(force=True)
@@ -105,6 +113,8 @@ def daily_update():
         "refreshed_channels": refreshed_channels,
         "videos_synced": new_videos_saved,
         "video_snapshots_saved": snapshots_saved,
+        "ai_embedded": ai_enriched.get("embedded", 0),
+        "ai_tagged": ai_enriched.get("tagged", 0),
         "ideas_count": (payload.get("counts") or {}).get("total", 0),
         "quota_used_today": db.get_daily_quota_spend(),
         "errors": errors,

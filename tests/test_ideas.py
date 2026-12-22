@@ -169,3 +169,134 @@ def test_check_title_is_honest_checklist_without_fake_score():
     assert checks["not_duplicate"]["status"] == "warn"
     assert checks["viewer_value"]["status"] == "pass"
     assert checks["clean_tone"]["status"] == "pass"
+
+
+def test_age_adjusted_lift_and_early_breakout_and_velocity():
+    channels = [
+        {"id": "mine", "name": "Mine", "is_mine": True, "total_videos_raw": 50},
+        {"id": "a", "name": "Ch A", "is_mine": False},
+        {"id": "b", "name": "Ch B", "is_mine": False},
+    ]
+    my_vids = _make_baseline_videos("mine", 500, count=42)
+    a_vids = _make_baseline_videos("a", 1000, count=12)
+    # 4-day-old early breakout already at 3x usual views!
+    a_vids.append(_vid("early1", "a", "Bambu Lab Nozzle Swap Guide", 3000, days_ago=4))
+    # 500-day-old video with same 3000 views has lower age-adjusted lift
+    a_vids.append(_vid("old1", "a", "Bambu Lab Nozzle Swap Basics", 3000, days_ago=500))
+
+    b_vids = _make_baseline_videos("b", 1000, count=12)
+    b_vids.append(_vid("b_hit", "b", "Bambu Lab Nozzle Swap Mistakes", 2800, days_ago=12))
+
+    # Provide daily snapshots showing strong 7d velocity on b_hit
+    snaps = {
+        "b_hit": [
+            {"date": (NOW - timedelta(days=7)).strftime("%Y-%m-%d"), "views": 600},
+            {"date": NOW.strftime("%Y-%m-%d"), "views": 2800},
+        ],
+    }
+    for i in range(4):
+        snaps[f"b_base_{i}"] = [
+            {"date": (NOW - timedelta(days=7)).strftime("%Y-%m-%d"), "views": 800},
+            {"date": NOW.strftime("%Y-%m-%d"), "views": 1000},
+        ]
+
+    payload = ideas.build_ideas_payload(
+        channels=channels,
+        videos_by_channel={"mine": my_vids, "a": a_vids, "b": b_vids},
+        now=NOW,
+        video_snapshots=snaps,
+    )
+    found = [i for i in payload["ideas"] if "nozzle" in i["phrase"]]
+    assert found
+    idea = found[0]
+    assert "gap" in idea["labels"]
+    assert "rising" in idea["labels"]
+    assert idea["has_velocity_spike"] is True
+    # Early breakout video must outrank the 500-day-old video with identical raw views
+    proof_ids = [p["id"] for p in idea["proof_videos"]]
+    assert "early1" in proof_ids
+    assert proof_ids.index("early1") < proof_ids.index("old1")
+
+
+def test_win_rate_counts_flops_and_sweet_spot_duration():
+    channels = [
+        {"id": "mine", "name": "Mine", "is_mine": True, "total_videos_raw": 50},
+        {"id": "a", "name": "Ch A", "is_mine": False},
+        {"id": "b", "name": "Ch B", "is_mine": False},
+    ]
+    my_vids = _make_baseline_videos("mine", 500, count=42)
+    a_vids = _make_baseline_videos("a", 1000, count=10)
+    b_vids = _make_baseline_videos("b", 1000, count=10)
+
+    # 2 hits (long 15m videos) + 3 flops (short 4m videos) on same topic -> 40% win rate
+    h1 = {**_vid("h1", "a", "Blender UV Unwrapping Mistakes", 3200, days_ago=20), "duration_secs": 900}
+    h2 = {**_vid("h2", "b", "Blender UV Unwrapping Guide", 2600, days_ago=18), "duration_secs": 960}
+    f1 = {**_vid("f1", "a", "Blender UV Unwrapping Quick Tip", 700, days_ago=40), "duration_secs": 240}
+    f2 = {**_vid("f2", "a", "Blender UV Unwrapping Demo", 800, days_ago=50), "duration_secs": 260}
+    f3 = {**_vid("f3", "b", "Blender UV Unwrapping Intro", 650, days_ago=60), "duration_secs": 220}
+
+    payload = ideas.build_ideas_payload(
+        channels=channels,
+        videos_by_channel={"mine": my_vids, "a": a_vids + [h1, f1, f2], "b": b_vids + [h2, f3]},
+        now=NOW,
+    )
+    uv = [i for i in payload["ideas"] if "uv unwrapping" in i["phrase"]]
+    assert uv
+    item = uv[0]
+    assert item["hit_count"] == 2
+    assert item["attempt_count"] == 5
+    assert item["win_rate_pct"] == 40
+    assert len(item["flop_videos"]) == 3
+    assert "15" in item["sweet_spot_duration_label"] or "16" in item["sweet_spot_duration_label"]
+
+
+def test_semantic_clustering_merges_synonyms_and_prevents_false_gap():
+    channels = [
+        {"id": "mine", "name": "Mine", "is_mine": True, "total_videos_raw": 50},
+        {"id": "a", "name": "Ch A", "is_mine": False},
+        {"id": "b", "name": "Ch B", "is_mine": False},
+    ]
+    my_vids = _make_baseline_videos("mine", 500, count=42)
+    a_vids = _make_baseline_videos("a", 1000, count=10)
+    b_vids = _make_baseline_videos("b", 1000, count=10)
+
+    # Orthogonal topic vector for bed adhesion synonyms with ZERO shared title words
+    vec_adhesion = [0.95, 0.30, 0.05, 0.0]
+    vec_adhesion_2 = [0.94, 0.33, 0.06, 0.0]
+    vec_mine_match = [0.96, 0.27, 0.04, 0.0]
+
+    h1 = {
+        **_vid("h1", "a", "Fix PLA Warping Forever", 3500, days_ago=15),
+        "embedding": vec_adhesion,
+        "ai_topic": "3D Print Bed Adhesion",
+        "ai_angle": "Common mistakes",
+    }
+    h2 = {
+        **_vid("h2", "b", "Why Your First Layer Never Sticks", 4100, days_ago=10),
+        "embedding": vec_adhesion_2,
+        "ai_topic": "3D Print Bed Adhesion",
+        "ai_angle": "Common mistakes",
+    }
+    my_same = {
+        **_vid("m_same", "mine", "Build Plate Sticking Secrets", 600, days_ago=40),
+        "embedding": vec_mine_match,
+    }
+
+    payload = ideas.build_ideas_payload(
+        channels=channels,
+        videos_by_channel={"mine": my_vids + [my_same], "a": a_vids + [h1], "b": b_vids + [h2]},
+        now=NOW,
+    )
+    assert payload["engine_mode"] == "semantic"
+    adhesion = [i for i in payload["ideas"] if "bed adhesion" in i["phrase"]]
+    assert adhesion
+    item = adhesion[0]
+    assert item["clustering_mode"] == "semantic"
+    assert item["hit_count"] == 2
+    assert item["channel_count"] == 2
+    assert item["name"] == "3D Print Bed Adhesion"
+    assert item["winning_angle"] == "Common mistakes"
+    # Semantic coverage caught my video even with completely different words -> NOT a false Gap!
+    assert item["coverage"]["status"] == "made"
+    assert item["coverage"]["match_mode"] == "semantic"
+    assert item["label"] != "gap"

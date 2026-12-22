@@ -29,12 +29,18 @@ export async function renderIdeas(container) {
         <div>
           <div class="cinema-eyebrow">
             <span class="live-dot"></span>
-            <span>${data.ideas.length} idea${data.ideas.length === 1 ? '' : 's'} shown · ${data.my_loaded_videos || 0} of your videos checked</span>
+            <span>${data.ideas.length} idea${data.ideas.length === 1 ? '' : 's'} shown · ${data.my_loaded_videos || 0} of your videos checked · ${data.engine_mode === 'semantic' ? 'Semantic AI Brain (Gemini Embedding 2)' : 'Smart Math + Tags Mode'}</span>
           </div>
           <h1 class="cinema-title">Ideas Worth <em>Making</em></h1>
-          <p class="cinema-sub">Every idea comes from real videos that got 2× or more of their channel's usual views. Your own channel is never counted as competitor proof.</p>
+          <p class="cinema-sub">Ranked by age-adjusted breakout lift, true hit win rate (hits vs. flops), and cross-channel validation. Your own channel is never counted as competitor proof.</p>
         </div>
         <div class="cinema-actions">
+          ${data.ai_configured ? `
+            <button type="button" class="btn" id="btnSyncAiBrain" title="Embed new videos with Gemini Embedding 2 and tag winning angles with 3.5 Flash-Lite">
+              <i data-lucide="sparkles"></i>
+              <span>Sync AI Brain</span>
+            </button>
+          ` : ''}
           <button type="button" class="btn btn-primary" id="btnRefreshIdeas">
             <i data-lucide="refresh-cw"></i>
             <span>Refresh ideas</span>
@@ -126,6 +132,22 @@ export async function renderIdeas(container) {
     container.querySelector('#btnResetFilters')?.addEventListener('click', () => {
       state.ideasFilter = { label: 'all', q: '', hideMade: false, includeWeak: false };
       renderIdeas(container);
+    });
+    container.querySelector('#btnSyncAiBrain')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.innerHTML = '<i data-lucide="sparkles"></i><span>Syncing AI…</span>';
+      refreshIcons();
+      try {
+        const res = await api.enrichIdeas();
+        toast(`AI Brain synced: ${res.embedded || 0} vectors, ${res.tagged || 0} hits tagged.`);
+        renderIdeas(container);
+      } catch (err) {
+        toast(err.message);
+        btn.disabled = false;
+        btn.innerHTML = '<i data-lucide="sparkles"></i><span>Sync AI Brain</span>';
+        refreshIcons();
+      }
     });
     container.querySelector('#btnRefreshIdeas')?.addEventListener('click', async (e) => {
       const btn = e.currentTarget;

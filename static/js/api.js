@@ -37,6 +37,12 @@ export const api = {
     return request(`/api/ideas?${qs.toString()}`);
   },
   idea: (id) => request(`/api/ideas/${encodeURIComponent(id)}`),
+  enrichIdeas: () => request('/api/ideas/enrich', { method: 'POST' }),
+  ideaDemand: (id) => request(`/api/ideas/${encodeURIComponent(id)}/demand`),
+  deepAnalyzeIdea: (id, payload = {}) => request(`/api/ideas/${encodeURIComponent(id)}/deep-analyze`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  }),
   dismissIdea: (id, name) => request(`/api/ideas/${encodeURIComponent(id)}/dismiss`, {
     method: 'POST',
     body: JSON.stringify({ name }),

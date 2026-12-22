@@ -41,7 +41,7 @@ export async function renderSettings(container, updateChrome) {
 
         <section class="card stack">
           <h2 class="section-title">2. AI Assistant (optional)</h2>
-          <p class="muted">With a free Gemini key, the app writes custom titles, outlines, and answers. Without one, it uses clear templates.</p>
+          <p class="muted">With a free Gemini key, the app unlocks <strong>Gemini Embedding 2</strong> semantic clustering, winning-angle tagging, multimodal thumbnail &amp; comment teardowns, and custom titles/outlines. Without one, it runs our upgraded math &amp; tags engine cleanly.</p>
           <div class="field">
             <label for="aiKeyInput">Gemini API key ${ai.configured ? `<span class="badge badge-gap" style="margin-left:6px">Connected (${esc(ai.source === 'env' ? 'from server' : ai.masked_key)})</span>` : ''}</label>
             <input class="input" id="aiKeyInput" type="password" placeholder="${ai.configured ? 'Leave blank to keep current key' : 'Paste your Gemini API key'}" />

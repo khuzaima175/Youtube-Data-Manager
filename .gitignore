@@ -36,6 +36,9 @@ Thumbs.db
 # Logs
 *.log
 
+# Local intelligence cache (fallback before Supabase v5 migration)
+.cache/
+
 # Test/scratch files
 mrbeast_info.py
 verify_yt_key.py

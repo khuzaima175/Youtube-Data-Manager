@@ -57,7 +57,8 @@ def test_title_check_and_outline_have_no_fake_scores(monkeypatch):
     client = app_module.create_app().test_client()
 
     with patch("routes.ideas.db.load_channels", return_value=[]), \
-         patch("routes.ideas.db.load_app_settings", return_value={}):
+         patch("routes.ideas.db.load_app_settings", return_value={}), \
+         patch("ai.get_gemini_config", return_value=("", "none", "gemini-3.5-flash-lite")):
         res = client.post("/api/title/check", json={"title": "SolidWorks Sheet Metal Guide", "topic": "Sheet Metal"})
         assert res.status_code == 200
         data = res.get_json()
@@ -70,6 +71,45 @@ def test_title_check_and_outline_have_no_fake_scores(monkeypatch):
         assert odata["powered_by"] == "template"
         assert "opening_line" in odata
         assert len(odata["sections"]) >= 3
+
+
+def test_deep_analyze_and_demand_routes_fallback_cleanly(monkeypatch):
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    client = app_module.create_app().test_client()
+
+    fake_idea = {
+        "id": "idea_abc123",
+        "phrase": "sheet metal",
+        "name": "Sheet Metal",
+        "label": "gap",
+        "labels": ["gap", "rising"],
+        "hit_count": 3,
+        "attempt_count": 4,
+        "win_rate_pct": 75,
+        "proof_videos": [{"id": "v1", "title": "Sheet Metal Guide", "multiplier": 3.2, "views": 12000, "channel_name": "Ch A"}],
+        "flop_videos": [{"id": "v2", "title": "Sheet Metal Quick Tip", "multiplier": 0.7, "views": 2000, "channel_name": "Ch A"}],
+    }
+    fake_demand = {
+        "query": "sheet metal",
+        "suggestions": ["sheet metal solidworks", "sheet metal beginners"],
+        "demand_level": "medium",
+        "source": "youtube_autocomplete",
+    }
+
+    with patch("routes.ideas.shared.get_ideas_payload", return_value={"ideas": [fake_idea], "channels": []}), \
+         patch("routes.ideas.db.get_idea_analysis", return_value=None), \
+         patch("routes.ideas.db.save_idea_analysis", return_value="cache"), \
+         patch("routes.ideas.yt.fetch_youtube_autocomplete", return_value=fake_demand), \
+         patch("ai.get_gemini_config", return_value=("", "none", "gemini-3.5-flash-lite")):
+        d = client.get("/api/ideas/idea_abc123/demand")
+        assert d.status_code == 200
+        assert d.get_json()["search_demand"]["demand_level"] == "medium"
+
+        r = client.post("/api/ideas/idea_abc123/deep-analyze", json={})
+        assert r.status_code == 200
+        body = r.get_json()
+        assert body["analysis"]["powered_by"] == "data"
+        assert body["analysis"]["search_demand"]["suggestions"][0] == "sheet metal solidworks"
 
 
 def test_plan_crud_and_dismiss(monkeypatch):

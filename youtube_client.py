@@ -4,10 +4,13 @@ youtube_client.py — All YouTube Data API v3 calls and quota tracking.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
 import time
+import urllib.parse
+import urllib.request
 from typing import Any
 
 from googleapiclient.discovery import build
@@ -17,9 +20,11 @@ import db
 MAX_CHANNELS = 20
 _local = threading.local()
 
-# Simple in-memory suggestion cache (5 min)
+# Simple in-memory caches
 _suggest_cache: dict[str, dict[str, Any]] = {}
 SUGGEST_CACHE_TTL = 5 * 60
+_autocomplete_cache: dict[str, dict[str, Any]] = {}
+AUTOCOMPLETE_CACHE_TTL = 12 * 60 * 60
 
 
 def get_yt():
@@ -168,14 +173,21 @@ def fetch_full_channel(query: str | None = None, channel_id: str | None = None) 
         ls = pl["items"][0]["snippet"]
         vid_id = ls["resourceId"]["videoId"]
         db.record_quota_spend(1)
-        vr = youtube.videos().list(part="statistics,contentDetails", id=vid_id).execute()
-        vs = vr["items"][0]["statistics"] if vr.get("items") else {}
-        cd = vr["items"][0].get("contentDetails", {}) if vr.get("items") else {}
+        vr = youtube.videos().list(part="snippet,statistics,contentDetails", id=vid_id).execute()
+        v_item = vr["items"][0] if vr.get("items") else {}
+        vs = v_item.get("statistics", {})
+        cd = v_item.get("contentDetails", {})
+        v_sn = v_item.get("snippet", {})
         dur = parse_duration(cd.get("duration", ""))
         thumb_url, tw, th = best_thumb_info(ls.get("thumbnails", {}))
+        raw_desc = (v_sn.get("description") or ls.get("description") or "").strip()
+        raw_tags = [str(t).strip() for t in (v_sn.get("tags") or []) if str(t).strip()][:15]
         video = {
             "id": vid_id,
             "title": ls.get("title", ""),
+            "description": raw_desc[:600],
+            "tags": raw_tags,
+            "category_id": str(v_sn.get("categoryId") or ""),
             "date": ls.get("publishedAt", "")[:10],
             "published_at": ls.get("publishedAt", ""),
             "url": f"https://www.youtube.com/watch?v={vid_id}",
@@ -298,9 +310,10 @@ def _hydrate_playlist_items(youtube, channel_id: str, items: list[dict[str, Any]
         if not ids:
             continue
         db.record_quota_spend(1)
-        vr = youtube.videos().list(part="statistics,contentDetails", id=",".join(ids)).execute()
+        vr = youtube.videos().list(part="snippet,statistics,contentDetails", id=",".join(ids)).execute()
         sm_st = {v["id"]: v.get("statistics", {}) for v in vr.get("items", [])}
         sm_cd = {v["id"]: v.get("contentDetails", {}) for v in vr.get("items", [])}
+        sm_sn = {v["id"]: v.get("snippet", {}) for v in vr.get("items", [])}
 
         for item in batch:
             sn = item["snippet"]
@@ -309,14 +322,20 @@ def _hydrate_playlist_items(youtube, channel_id: str, items: list[dict[str, Any]
                 continue
             vs = sm_st.get(vid_id, {})
             cd = sm_cd.get(vid_id, {})
+            v_sn = sm_sn.get(vid_id, {})
             dur_s = parse_duration(cd.get("duration", ""))
             thumb_url, tw, th = best_thumb_info(sn.get("thumbnails", {}))
             views = int(vs.get("viewCount", 0))
             title = sn.get("title", "")
+            raw_desc = (v_sn.get("description") or sn.get("description") or "").strip()
+            raw_tags = [str(t).strip() for t in (v_sn.get("tags") or []) if str(t).strip()][:15]
             result.append({
                 "id": vid_id,
                 "channel_id": channel_id,
                 "title": title,
+                "description": raw_desc[:600],
+                "tags": raw_tags,
+                "category_id": str(v_sn.get("categoryId") or ""),
                 "date": sn.get("publishedAt", "")[:10],
                 "published_at": sn.get("publishedAt", ""),
                 "url": f"https://www.youtube.com/watch?v={vid_id}",
@@ -353,3 +372,143 @@ def batch_fetch_video_stats(video_ids: list[str]) -> dict[str, int]:
             if vid_id:
                 out[vid_id] = int(item.get("statistics", {}).get("viewCount", 0))
     return out
+
+
+def fetch_video_comments(video_id: str, max_comments: int = 30) -> list[dict[str, Any]]:
+    """
+    Fetch top relevant comments for a single video (only 1 YouTube quota unit).
+    Gracefully returns [] if comments are disabled or unavailable.
+    """
+    vid = (video_id or "").strip()
+    if not vid:
+        return []
+    try:
+        youtube = get_yt()
+        db.record_quota_spend(1)
+        resp = youtube.commentThreads().list(
+            part="snippet",
+            videoId=vid,
+            order="relevance",
+            maxResults=max(5, min(50, int(max_comments))),
+            textFormat="plainText",
+        ).execute()
+        comments: list[dict[str, Any]] = []
+        for item in resp.get("items", []):
+            top = (item.get("snippet") or {}).get("topLevelComment") or {}
+            sn = top.get("snippet") or {}
+            text = re.sub(r"\s+", " ", (sn.get("textDisplay") or sn.get("textOriginal") or "")).strip()
+            if not text or len(text) < 4:
+                continue
+            comments.append({
+                "text": text[:360],
+                "likes": int(sn.get("likeCount") or 0),
+                "replies": int((item.get("snippet") or {}).get("totalReplyCount") or 0),
+                "author": str(sn.get("authorDisplayName") or ""),
+                "published_at": str(sn.get("publishedAt") or "")[:10],
+            })
+        return comments
+    except Exception as exc:
+        print(f"[yt] fetch_video_comments skipped for {vid}: {exc}")
+        return []
+
+
+def fetch_youtube_autocomplete(query: str, max_suggestions: int = 10) -> dict[str, Any]:
+    """
+    Query live YouTube search autocomplete (free, 0 YouTube Data API quota).
+    Returns suggestions viewers are actively typing right now + a plain demand signal.
+    """
+    q = re.sub(r"\s+", " ", (query or "").strip())
+    if len(q) < 2:
+        return {"query": q, "suggestions": [], "demand_level": "unknown", "source": "none"}
+
+    key = q.lower()
+    now = time.time()
+    cached = _autocomplete_cache.get(key)
+    if cached and (now - cached["ts"] < AUTOCOMPLETE_CACHE_TTL):
+        return cached["data"]
+
+    # Check persistent DB/local cache first
+    db_cached = db.get_search_demand_cached(key)
+    if db_cached is not None:
+        _autocomplete_cache[key] = {"data": db_cached, "ts": now}
+        return db_cached
+
+    suggestions: list[str] = []
+    try:
+        encoded = urllib.parse.quote(q)
+        url = f"https://suggestqueries-clients6.youtube.com/complete/search?client=youtube&ds=yt&q={encoded}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            raw = resp.read().decode("utf-8", errors="ignore")
+        # Response is JSONP: window.google.ac.h([query, [[suggestion, 0, ...], ...], ...])
+        m = re.search(r"\[.*\]", raw, re.DOTALL)
+        if m:
+            parsed = json.loads(m.group(0))
+            if isinstance(parsed, list) and len(parsed) >= 2 and isinstance(parsed[1], list):
+                for entry in parsed[1]:
+                    if isinstance(entry, list) and entry and isinstance(entry[0], str):
+                        s = entry[0].strip()
+                        if s and s not in suggestions:
+                            suggestions.append(s)
+                    elif isinstance(entry, str) and entry.strip():
+                        s = entry.strip()
+                        if s not in suggestions:
+                            suggestions.append(s)
+    except Exception as exc:
+        print(f"[yt] autocomplete lookup failed for {q!r}: {exc}")
+        return {"query": q, "suggestions": [], "demand_level": "unknown", "source": "error"}
+
+    suggestions = suggestions[:max_suggestions]
+    q_words = set(re.findall(r"[a-z0-9]+", key))
+    relevant = [
+        s for s in suggestions
+        if len(q_words & set(re.findall(r"[a-z0-9]+", s.lower()))) >= max(1, min(2, len(q_words)))
+    ]
+    if len(relevant) >= 7:
+        level = "high"
+    elif len(relevant) >= 3:
+        level = "medium"
+    elif len(relevant) >= 1:
+        level = "low"
+    else:
+        level = "niche"
+
+    payload = {
+        "query": q,
+        "suggestions": suggestions,
+        "relevant_count": len(relevant),
+        "demand_level": level,
+        "source": "youtube_autocomplete",
+    }
+    _autocomplete_cache[key] = {"data": payload, "ts": now}
+    db.save_search_demand_cached(key, payload)
+    return payload
+
+
+def fetch_video_transcript_snippet(video_id: str, max_chars: int = 2400) -> str:
+    """
+    Optional free transcript snippet using youtube-transcript-api if installed.
+    Never fails the app if the library isn't installed or captions are disabled.
+    """
+    vid = (video_id or "").strip()
+    if not vid:
+        return ""
+    try:
+        from youtube_transcript_api import YouTubeTranscriptApi  # type: ignore
+        api_obj = YouTubeTranscriptApi()
+        if hasattr(api_obj, "fetch"):
+            fetched = api_obj.fetch(vid, languages=["en", "en-US", "en-GB"])
+            text = " ".join(getattr(seg, "text", "") or (seg.get("text", "") if isinstance(seg, dict) else "") for seg in fetched)
+        else:
+            fetched = YouTubeTranscriptApi.get_transcript(vid, languages=["en", "en-US", "en-GB"])
+            text = " ".join(seg.get("text", "") for seg in fetched)
+        text = re.sub(r"\s+", " ", text).strip()
+        return text[:max_chars]
+    except Exception:
+        return ""

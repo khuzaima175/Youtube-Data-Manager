@@ -244,7 +244,9 @@ export function renderMakeVideo(container, updateChrome) {
       btn.disabled = true;
       try {
         const res = await api.suggestTitles({
+          idea_id: draft.ideaId || '',
           idea_name: draft.ideaName || draft.title || 'YouTube video',
+          winning_angle: draft.videoStyle || '',
           proof_titles: (draft.proofVideos || []).map((v) => v.title),
         });
         if (res.titles?.length) {
@@ -454,6 +456,7 @@ export function renderMakeVideo(container, updateChrome) {
       refreshIcons();
       try {
         outlineData = await api.writeOutline({
+          idea_id: draft.ideaId || '',
           title: draft.title || draft.ideaName || 'My next video',
           idea_name: draft.ideaName || draft.title || 'My next video',
           format,

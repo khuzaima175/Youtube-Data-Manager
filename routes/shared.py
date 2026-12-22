@@ -4,10 +4,12 @@ routes/shared.py — Small shared helpers and in-memory cache for routes.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from typing import Any
 
+import ai
 import db
 import ideas
 
@@ -15,8 +17,11 @@ _cache_lock = threading.Lock()
 _videos_cache: dict[str, dict[str, Any]] = {}
 _ideas_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _last_fallback_sync: str | None = None
+_enrich_running = False
+_enrich_last_ts = 0.0
 VIDEOS_CACHE_TTL = 10 * 60
 IDEAS_CACHE_TTL = 5 * 60
+ENRICH_COOLDOWN_SECS = 180
 
 
 def invalidate_ideas_cache() -> None:
@@ -117,6 +122,104 @@ def get_videos_map(channels: list[dict[str, Any]]) -> dict[str, list[dict[str, A
         return {ch["id"]: list((_videos_cache.get(ch["id"]) or {}).get("data") or []) for ch in channels}
 
 
+def enrich_videos_with_ai(
+    channels: list[dict[str, Any]] | None = None,
+    videos_map: dict[str, list[dict[str, Any]]] | None = None,
+    max_embed: int = 128,
+    max_tag: int = 40,
+) -> dict[str, Any]:
+    """
+    Synchronously compute missing Gemini Embedding 2 vectors and batched
+    Gemini 3.5 Flash-Lite topic/angle tags, then invalidate ideas cache.
+    Safe no-op when no Gemini API key is configured.
+    """
+    if not ai.status_payload().get("configured"):
+        return {"embedded": 0, "tagged": 0, "configured": False}
+
+    chs = channels if channels is not None else db.load_channels()
+    vmap = videos_map if videos_map is not None else get_videos_map(chs)
+    if not chs:
+        return {"embedded": 0, "tagged": 0, "configured": True}
+
+    # Identify hits first so hits + own videos get embedded with top priority
+    hit_vids: list[dict[str, Any]] = []
+    all_vids: list[dict[str, Any]] = []
+    my_ch = next((c for c in chs if c.get("is_mine") or c.get("is_primary")), None)
+    my_id = my_ch["id"] if my_ch else None
+
+    for ch in chs:
+        cid = ch["id"]
+        vids = vmap.get(cid, [])
+        usual, _ = ideas.compute_usual_views(vids)
+        annotated = ideas.annotate_videos_with_baseline(vids, usual, ch.get("name", ""))
+        by_id = {str(v.get("id")): v for v in vids}
+        for av in annotated:
+            vid = str(av.get("id") or "")
+            raw = by_id.get(vid)
+            if not raw:
+                continue
+            if av.get("is_hit"):
+                raw["is_hit"] = True
+                raw["age_adjusted_multiplier"] = av.get("age_adjusted_multiplier")
+                raw["multiplier"] = av.get("multiplier")
+                if cid != my_id:
+                    hit_vids.append(raw)
+            all_vids.append(raw)
+
+    hit_ids = {str(v["id"]) for v in hit_vids if v.get("id")}
+    # Embed competitor hits + own videos + recent competitor videos
+    my_vids = [v for v in vmap.get(my_id, [])] if my_id else []
+    prioritized = hit_vids + my_vids + [v for v in all_vids if str(v.get("id")) not in hit_ids]
+    seen: set[str] = set()
+    deduped = []
+    for v in prioritized:
+        vid = str(v.get("id") or "")
+        if vid and vid not in seen:
+            seen.add(vid)
+            deduped.append(v)
+
+    embedded = ai.ensure_video_embeddings(deduped, max_to_embed=max_embed, multimodal_hit_ids=hit_ids)
+    tagged = ai.ensure_hit_video_tags(hit_vids, max_to_tag=max_tag)
+    if embedded or tagged:
+        invalidate_ideas_cache()
+    return {"embedded": embedded, "tagged": tagged, "configured": True}
+
+
+def _maybe_trigger_bg_enrich(channels: list[dict[str, Any]], videos_map: dict[str, list[dict[str, Any]]]) -> None:
+    """Kick off a non-blocking background AI enrichment pass if untagged hits or unembedded videos exist."""
+    global _enrich_running, _enrich_last_ts
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    if not ai.status_payload().get("configured"):
+        return
+    now = time.time()
+    with _cache_lock:
+        if _enrich_running or (now - _enrich_last_ts < ENRICH_COOLDOWN_SECS):
+            return
+        has_missing = any(
+            not v.get("embedding")
+            for vids in videos_map.values()
+            for v in vids[:40]
+            if not v.get("is_short")
+        )
+        if not has_missing:
+            return
+        _enrich_running = True
+        _enrich_last_ts = now
+
+    def _worker():
+        global _enrich_running
+        try:
+            enrich_videos_with_ai(channels=channels, videos_map=videos_map, max_embed=96, max_tag=30)
+        except Exception as exc:
+            print(f"[shared] background AI enrich skipped: {exc}")
+        finally:
+            with _cache_lock:
+                _enrich_running = False
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def get_ideas_payload(force: bool = False) -> dict[str, Any]:
     now = time.time()
     if not force:
@@ -129,16 +232,20 @@ def get_ideas_payload(force: bool = False) -> dict[str, Any]:
     dismissed = db.list_dismissed_ideas()
     settings = db.load_app_settings()
     ignored_words = settings.get("ignored_words") if isinstance(settings.get("ignored_words"), list) else []
+    snapshots = db.load_video_snapshots(days=35) if not os.getenv("PYTEST_CURRENT_TEST") else {}
 
     payload = ideas.build_ideas_payload(
         channels=channels,
         videos_by_channel=videos_map,
         dismissed_ids=dismissed,
         ignored_words=ignored_words,
+        video_snapshots=snapshots,
     )
     payload["last_updated"] = db.load_last_video_sync() or _last_fallback_sync
     payload["channels"] = channels
     with _cache_lock:
         _ideas_cache["data"] = payload
         _ideas_cache["ts"] = now
+
+    _maybe_trigger_bg_enrich(channels, videos_map)
     return payload

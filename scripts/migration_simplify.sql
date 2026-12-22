@@ -11,6 +11,28 @@ UPDATE channels
   SET is_mine = COALESCE(is_primary, FALSE)
   WHERE is_mine IS FALSE AND is_primary IS TRUE;
 
+-- 1b. Per-video cache table (in case schema_v2.sql was never run)
+CREATE TABLE IF NOT EXISTS videos (
+  video_id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  published_at TIMESTAMPTZ NOT NULL,
+  duration_seconds INT,
+  views BIGINT NOT NULL DEFAULT 0,
+  likes BIGINT DEFAULT 0,
+  comments BIGINT DEFAULT 0,
+  thumbnail_url TEXT,
+  thumbnail_width INT,
+  thumbnail_height INT,
+  is_short BOOLEAN DEFAULT FALSE,
+  first_synced_at TIMESTAMPTZ DEFAULT NOW(),
+  last_synced_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_videos_channel ON videos(channel_id);
+CREATE INDEX IF NOT EXISTS idx_videos_published ON videos(published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_videos_is_short ON videos(is_short);
+
 -- 2. Saved video plan (replaces browser localStorage My Pipeline)
 CREATE TABLE IF NOT EXISTS plan_items (
   id TEXT PRIMARY KEY,

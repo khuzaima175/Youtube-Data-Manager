@@ -101,9 +101,15 @@ export function labelBadge(idea) {
       tip: 'More hits in the last 30 days than in the 60 days before.',
     },
   };
-  const info = map[idea.label];
-  if (!info) return `<span class="badge"><i data-lucide="compass"></i>Worth checking</span>`;
-  return `<span class="badge ${info.cls}" title="${esc(info.tip)}"><i data-lucide="${info.icon}"></i>${info.text}</span>`;
+  const earned = Array.isArray(idea.labels) && idea.labels.length
+    ? idea.labels
+    : (idea.label ? [idea.label] : []);
+  if (!earned.length) return `<span class="badge"><i data-lucide="compass"></i>Worth checking</span>`;
+  return earned.slice(0, 2).map((lbl) => {
+    const info = map[lbl];
+    if (!info) return '';
+    return `<span class="badge ${info.cls}" title="${esc(info.tip)}"><i data-lucide="${info.icon}"></i>${info.text}</span>`;
+  }).join('');
 }
 
 export function proofBadge(strength) {
@@ -144,14 +150,31 @@ export function renderError(container, message, retryFn) {
 export function renderIdeaCard(idea) {
   const thumbs = (idea.proof_videos || []).slice(0, 2);
   const hitCount = (idea.proof_videos || []).length;
+  const attempts = Number(idea.attempt_count || idea.hit_count || 0);
+  const winRate = idea.win_rate_pct;
+  const winCls = winRate >= 55 ? 'good' : (winRate >= 25 ? 'warn' : 'muted');
+  const angle = idea.winning_angle || idea.video_style || '';
+  const pills = [];
+  if (!idea.is_repeat && attempts >= 2 && winRate !== undefined && winRate !== null) {
+    pills.push(`<span class="signal-pill ${winCls}" title="${idea.hit_count} hits out of ${attempts} total uploads">${winRate}% win (${idea.hit_count}/${attempts})</span>`);
+  }
+  if (angle && !idea.is_repeat) {
+    pills.push(`<span class="signal-pill">${esc(angle)}</span>`);
+  }
+  if (idea.has_velocity_spike) {
+    pills.push(`<span class="signal-pill hot">Breakout pace</span>`);
+  } else if (idea.sweet_spot_duration_label && !idea.is_repeat) {
+    pills.push(`<span class="signal-pill">${esc(idea.sweet_spot_duration_label.replace(/^Hits avg /, 'Avg '))}</span>`);
+  }
   return `
     <button type="button" class="card card-clickable idea-card" data-open-idea="${esc(idea.id)}">
       <div class="idea-card-top">
-        ${labelBadge(idea)}
+        <div class="row" style="gap:6px;flex-wrap:wrap">${labelBadge(idea)}</div>
         ${proofBadge(idea.proof_strength)}
       </div>
       <div class="idea-name">${esc(idea.name)}</div>
       <div class="idea-reason">${esc(idea.reason)}</div>
+      ${pills.length ? `<div class="signal-pills">${pills.slice(0, 3).join('')}</div>` : ''}
       ${thumbs.length ? `
         <div class="thumb-pair">
           ${thumbs.map((v) => `
@@ -161,7 +184,7 @@ export function renderIdeaCard(idea) {
       ` : ''}
       <div class="idea-card-foot">
         <span>${hitCount} hit video${hitCount === 1 ? '' : 's'} shown</span>
-        <span>See proof →</span>
+        <span>Deep proof →</span>
       </div>
     </button>
   `;

@@ -14,10 +14,12 @@ Tables used:
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 
 from supabase import Client, create_client
@@ -31,12 +33,57 @@ _mem_dismissed: dict[str, dict[str, Any]] = {}
 _mem_quota: dict[str, int] = {}
 _mem_lock = threading.Lock()
 
+# Local disk fallback cache for v5 intelligence fields (embeddings, AI tags,
+# descriptions/tags, deep analyses, autocomplete) before migration_v5_intelligence.sql is run.
+_CACHE_DIR = Path(__file__).resolve().parent / ".cache"
+_INTEL_CACHE_PATH = _CACHE_DIR / "intelligence_cache.json"
+_intel_cache_lock = threading.Lock()
+_intel_cache_mem: dict[str, Any] | None = None
+
 DEFAULT_APP_SETTINGS: dict[str, Any] = {
     "gemini_api_key": "",
     "gemini_model": "gemini-3.5-flash-lite",
     "ignored_words": [],
     "setup_done": False,
 }
+
+
+def _load_local_intel_cache() -> dict[str, Any]:
+    global _intel_cache_mem
+    with _intel_cache_lock:
+        if _intel_cache_mem is not None:
+            return _intel_cache_mem
+        base = {
+            "video_meta": {},
+            "embeddings": {},
+            "ai_tags": {},
+            "idea_analyses": {},
+            "search_demand": {},
+        }
+        try:
+            if _INTEL_CACHE_PATH.exists():
+                loaded = json.loads(_INTEL_CACHE_PATH.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    for k in base:
+                        if isinstance(loaded.get(k), dict):
+                            base[k] = loaded[k]
+        except Exception:
+            pass
+        _intel_cache_mem = base
+        return _intel_cache_mem
+
+
+def _save_local_intel_cache() -> None:
+    with _intel_cache_lock:
+        if _intel_cache_mem is None:
+            return
+        try:
+            _CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = _INTEL_CACHE_PATH.with_suffix(".tmp")
+            tmp.write_text(json.dumps(_intel_cache_mem), encoding="utf-8")
+            tmp.replace(_INTEL_CACHE_PATH)
+        except Exception:
+            pass
 
 
 def get_sb() -> Client:
@@ -136,11 +183,14 @@ def delete_channel(channel_id: str) -> None:
 # ── Videos ────────────────────────────────────────────────────────────────────
 
 def upsert_videos(channel_id: str, videos: list[dict[str, Any]]) -> int:
-    """Persist video rows to Supabase videos table in batches of 100."""
+    """Persist video rows to Supabase videos table in batches of 100 (backward-compatible with pre-v5 schema)."""
     if not videos:
         return 0
     now_iso = _now_iso()
-    rows = []
+    rich_rows = []
+    core_rows = []
+    cache = _load_local_intel_cache()
+    meta_dirty = False
     for v in videos:
         vid_id = v.get("id") or v.get("video_id")
         if not vid_id:
@@ -150,7 +200,10 @@ def upsert_videos(channel_id: str, videos: list[dict[str, Any]]) -> int:
             pub = f"{pub}T00:00:00Z"
         if not pub:
             continue
-        rows.append({
+        desc = str(v.get("description") or "")[:600]
+        tags = v.get("tags") if isinstance(v.get("tags"), list) else []
+        cat_id = str(v.get("category_id") or "")
+        core = {
             "video_id": str(vid_id),
             "channel_id": channel_id,
             "title": str(v.get("title") or ""),
@@ -164,14 +217,39 @@ def upsert_videos(channel_id: str, videos: list[dict[str, Any]]) -> int:
             "thumbnail_height": int(v.get("thumbnail_height") or 0),
             "is_short": bool(v.get("is_short", False)),
             "last_synced_at": now_iso,
+        }
+        core_rows.append(core)
+        rich_rows.append({
+            **core,
+            "description": desc,
+            "tags": tags[:15],
+            "category_id": cat_id,
         })
-    if not rows:
+        if desc or tags or cat_id:
+            cache["video_meta"][str(vid_id)] = {
+                "description": desc,
+                "tags": tags[:15],
+                "category_id": cat_id,
+            }
+            meta_dirty = True
+    if meta_dirty:
+        _save_local_intel_cache()
+    if not core_rows:
         return 0
     try:
         sb = get_sb()
-        for i in range(0, len(rows), 100):
-            sb.table("videos").upsert(rows[i:i + 100], on_conflict="video_id").execute()
-        return len(rows)
+        use_rich = True
+        for i in range(0, len(core_rows), 100):
+            batch = rich_rows[i:i + 100] if use_rich else core_rows[i:i + 100]
+            try:
+                sb.table("videos").upsert(batch, on_conflict="video_id").execute()
+            except Exception as exc:
+                if use_rich and ("description" in str(exc) or "tags" in str(exc) or "category_id" in str(exc) or "PGRST204" in str(exc)):
+                    use_rich = False
+                    sb.table("videos").upsert(core_rows[i:i + 100], on_conflict="video_id").execute()
+                else:
+                    raise
+        return len(core_rows)
     except Exception as exc:
         print(f"[db] upsert_videos failed for {channel_id}: {exc}")
         return 0
@@ -202,16 +280,49 @@ def load_videos(channel_id: str | None = None, limit: int = 10000) -> list[dict[
         return []
 
 
+def _parse_embedding(val: Any) -> list[float] | None:
+    if isinstance(val, list) and val and isinstance(val[0], (int, float)):
+        return [float(x) for x in val]
+    if isinstance(val, str) and val.startswith("["):
+        try:
+            parsed = json.loads(val)
+            if isinstance(parsed, list) and parsed:
+                return [float(x) for x in parsed]
+        except Exception:
+            return None
+    return None
+
+
 def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
-    vid_id = row.get("video_id") or row.get("id") or ""
+    vid_id = str(row.get("video_id") or row.get("id") or "")
     views = int(row.get("views") if row.get("views") is not None else (row.get("view_count") or row.get("views_raw") or 0))
     dur_s = int(row.get("duration_seconds") if row.get("duration_seconds") is not None else (row.get("duration_secs") or 0))
     pub = str(row.get("published_at") or row.get("date") or "")
     thumb = str(row.get("thumbnail_url") or row.get("thumb") or f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg")
+
+    cache = _load_local_intel_cache()
+    c_meta = cache["video_meta"].get(vid_id) or {}
+    c_tag = cache["ai_tags"].get(vid_id) or {}
+    c_emb = cache["embeddings"].get(vid_id)
+
+    raw_tags = row.get("tags")
+    if isinstance(raw_tags, str):
+        try:
+            raw_tags = json.loads(raw_tags)
+        except Exception:
+            raw_tags = []
+    tags = raw_tags if isinstance(raw_tags, list) and raw_tags else (c_meta.get("tags") or [])
+    desc = str(row.get("description") or c_meta.get("description") or "")
+    cat_id = str(row.get("category_id") or c_meta.get("category_id") or "")
+    emb = _parse_embedding(row.get("embedding")) or _parse_embedding(c_emb)
+
     return {
         "id": vid_id,
         "channel_id": row.get("channel_id", ""),
         "title": row.get("title", ""),
+        "description": desc,
+        "tags": tags,
+        "category_id": cat_id,
         "published_at": pub,
         "date": pub[:10] if pub else "",
         "url": f"https://www.youtube.com/watch?v={vid_id}" if vid_id else "",
@@ -225,6 +336,11 @@ def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
         "comment_count": int(row.get("comments") or row.get("comment_count") or 0),
         "is_short": bool(row.get("is_short", False)),
         "last_synced_at": row.get("last_synced_at") or "",
+        "embedding": emb,
+        "ai_topic": row.get("ai_topic") or c_tag.get("ai_topic") or None,
+        "ai_angle": row.get("ai_angle") or c_tag.get("ai_angle") or None,
+        "ai_audience": row.get("ai_audience") or c_tag.get("ai_audience") or None,
+        "ai_hook": row.get("ai_hook") or c_tag.get("ai_hook") or None,
     }
 
 
@@ -302,6 +418,201 @@ def save_video_snapshots(rows: list[dict[str, Any]]) -> int:
     except Exception as exc:
         print(f"[db] save_video_snapshots skipped/failed: {exc}")
         return 0
+
+
+def load_video_snapshots(days: int = 35) -> dict[str, list[dict[str, Any]]]:
+    """Load recent daily view snapshots grouped by video_id, ordered oldest -> newest."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
+    out: dict[str, list[dict[str, Any]]] = {}
+    try:
+        sb = get_sb()
+        offset = 0
+        page_size = 1000
+        while offset < 10000:
+            r = (
+                sb.table("video_snapshots")
+                .select("video_id,snapshot_date,views")
+                .gte("snapshot_date", cutoff)
+                .order("snapshot_date")
+                .range(offset, offset + page_size - 1)
+                .execute()
+            )
+            batch = r.data or []
+            if not batch:
+                break
+            for row in batch:
+                vid = str(row.get("video_id") or "")
+                if not vid:
+                    continue
+                out.setdefault(vid, []).append({
+                    "date": str(row.get("snapshot_date") or ""),
+                    "views": int(row.get("views") or 0),
+                })
+            if len(batch) < page_size:
+                break
+            offset += page_size
+    except Exception as exc:
+        print(f"[db] load_video_snapshots skipped/failed: {exc}")
+    return out
+
+
+# ── v5 Intelligence Persistence (Embeddings, AI Tags, Deep Analyses, Demand) ──
+
+def save_video_embeddings(embeddings_by_vid: dict[str, list[float]]) -> int:
+    """Persist 768-dim Gemini Embedding 2 vectors to Supabase (and local cache fallback)."""
+    if not embeddings_by_vid:
+        return 0
+    cache = _load_local_intel_cache()
+    for vid, vec in embeddings_by_vid.items():
+        if vid and vec:
+            cache["embeddings"][str(vid)] = [round(float(x), 6) for x in vec]
+    _save_local_intel_cache()
+
+    saved_db = 0
+    try:
+        sb = get_sb()
+        for vid, vec in embeddings_by_vid.items():
+            if not vid or not vec:
+                continue
+            vec_str = "[" + ",".join(f"{float(x):.6f}" for x in vec) + "]"
+            sb.table("videos").update({"embedding": vec_str}).eq("video_id", str(vid)).execute()
+            saved_db += 1
+    except Exception as exc:
+        if "embedding" not in str(exc) and "PGRST204" not in str(exc):
+            print(f"[db] save_video_embeddings partial/fallback: {exc}")
+    return saved_db or len(embeddings_by_vid)
+
+
+def save_video_ai_tags(tags_by_vid: dict[str, dict[str, Any]]) -> int:
+    """Persist batched Gemini topic/angle/audience/hook tags per hit video."""
+    if not tags_by_vid:
+        return 0
+    now_iso = _now_iso()
+    cache = _load_local_intel_cache()
+    for vid, info in tags_by_vid.items():
+        if not vid or not isinstance(info, dict):
+            continue
+        cache["ai_tags"][str(vid)] = {
+            "ai_topic": str(info.get("ai_topic") or "").strip(),
+            "ai_angle": str(info.get("ai_angle") or "").strip(),
+            "ai_audience": str(info.get("ai_audience") or "").strip(),
+            "ai_hook": str(info.get("ai_hook") or "").strip(),
+            "ai_tagged_at": now_iso,
+        }
+    _save_local_intel_cache()
+
+    saved_db = 0
+    try:
+        sb = get_sb()
+        for vid, info in tags_by_vid.items():
+            if not vid or not isinstance(info, dict):
+                continue
+            sb.table("videos").update({
+                "ai_topic": str(info.get("ai_topic") or "").strip() or None,
+                "ai_angle": str(info.get("ai_angle") or "").strip() or None,
+                "ai_audience": str(info.get("ai_audience") or "").strip() or None,
+                "ai_hook": str(info.get("ai_hook") or "").strip() or None,
+                "ai_tagged_at": now_iso,
+            }).eq("video_id", str(vid)).execute()
+            saved_db += 1
+    except Exception as exc:
+        if "ai_topic" not in str(exc) and "PGRST204" not in str(exc):
+            print(f"[db] save_video_ai_tags partial/fallback: {exc}")
+    return saved_db or len(tags_by_vid)
+
+
+def get_idea_analysis(idea_id: str) -> dict[str, Any] | None:
+    """Load cached deep teardown for an idea from Supabase or local cache."""
+    iid = str(idea_id or "").strip()
+    if not iid:
+        return None
+    try:
+        sb = get_sb()
+        r = sb.table("idea_analyses").select("*").eq("idea_id", iid).limit(1).execute()
+        if r.data and isinstance(r.data[0].get("analysis"), dict):
+            return {
+                **r.data[0]["analysis"],
+                "cached_at": r.data[0].get("updated_at") or r.data[0].get("created_at"),
+                "model": r.data[0].get("model") or r.data[0]["analysis"].get("model", ""),
+            }
+    except Exception:
+        pass
+    cache = _load_local_intel_cache()
+    local_entry = cache["idea_analyses"].get(iid)
+    return dict(local_entry) if isinstance(local_entry, dict) else None
+
+
+def save_idea_analysis(idea_id: str, idea_name: str, analysis: dict[str, Any], model: str = "") -> str:
+    """Save deep idea teardown to Supabase (and local cache fallback)."""
+    iid = str(idea_id or "").strip()
+    if not iid:
+        return "none"
+    now_iso = _now_iso()
+    enriched = {**analysis, "cached_at": now_iso, "model": model or analysis.get("model", "")}
+    cache = _load_local_intel_cache()
+    cache["idea_analyses"][iid] = enriched
+    _save_local_intel_cache()
+
+    try:
+        sb = get_sb()
+        sb.table("idea_analyses").upsert({
+            "idea_id": iid,
+            "idea_name": str(idea_name or ""),
+            "analysis": enriched,
+            "model": str(model or analysis.get("model", "")),
+            "updated_at": now_iso,
+        }, on_conflict="idea_id").execute()
+        return "db"
+    except Exception:
+        return "cache"
+
+
+def get_search_demand_cached(query_key: str, max_age_hours: int = 24) -> dict[str, Any] | None:
+    q = (query_key or "").strip().lower()
+    if not q:
+        return None
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+    try:
+        sb = get_sb()
+        r = sb.table("search_demand_cache").select("*").eq("query", q).limit(1).execute()
+        if r.data:
+            row = r.data[0]
+            ts = str(row.get("updated_at") or "").replace("Z", "+00:00")
+            if ts and datetime.fromisoformat(ts) >= cutoff:
+                sugg = row.get("suggestions")
+                if isinstance(sugg, dict):
+                    return sugg
+    except Exception:
+        pass
+    cache = _load_local_intel_cache()
+    entry = cache["search_demand"].get(q)
+    if isinstance(entry, dict) and entry.get("updated_at"):
+        try:
+            dt = datetime.fromisoformat(str(entry["updated_at"]).replace("Z", "+00:00"))
+            if dt >= cutoff:
+                return entry.get("data")
+        except Exception:
+            pass
+    return None
+
+
+def save_search_demand_cached(query_key: str, data: dict[str, Any]) -> None:
+    q = (query_key or "").strip().lower()
+    if not q:
+        return
+    now_iso = _now_iso()
+    cache = _load_local_intel_cache()
+    cache["search_demand"][q] = {"data": data, "updated_at": now_iso}
+    _save_local_intel_cache()
+    try:
+        sb = get_sb()
+        sb.table("search_demand_cache").upsert({
+            "query": q,
+            "suggestions": data,
+            "updated_at": now_iso,
+        }, on_conflict="query").execute()
+    except Exception:
+        pass
 
 
 # ── App Settings (replaces settings.json on disk) ─────────────────────────────
