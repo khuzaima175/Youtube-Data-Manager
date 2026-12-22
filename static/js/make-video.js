@@ -2,7 +2,13 @@
 
 import { api } from './api.js';
 import { navigate, state } from './state.js';
-import { esc, fmtNum, refreshIcons, thumbFallback, toast } from './ui.js';
+import { esc, fmtNum, refreshIcons, renderDropdown, thumbFallback, toast, wireDropdown } from './ui.js';
+
+const OUTLINE_FORMAT_ITEMS = [
+  { value: 'tutorial', label: 'Beginner guide / Tutorial', hint: 'Step-by-step walkthrough', group: 'Video Style' },
+  { value: 'story', label: 'Challenge / Story', hint: 'Hook, tension, test & payoff', group: 'Video Style' },
+  { value: 'short', label: 'Short (under 60s)', hint: 'Fast vertical pacing', group: 'Video Style' },
+];
 
 function shortThumbWord(title, ideaName) {
   const src = (title || ideaName || '').trim();
@@ -364,13 +370,9 @@ export function renderMakeVideo(container, updateChrome) {
             <h2 class="section-title">Video Outline</h2>
             <p class="muted" style="margin-top:2px">${draft.title ? esc(draft.title) : 'Add a title in step 1 first.'}</p>
           </div>
-          <div class="row">
-            <select class="select" id="outlineFormat" style="width:auto">
-              <option value="tutorial" ${format === 'tutorial' ? 'selected' : ''}>Beginner guide / Tutorial</option>
-              <option value="story" ${format === 'story' ? 'selected' : ''}>Challenge / Story</option>
-              <option value="short" ${format === 'short' ? 'selected' : ''}>Short (under 60s)</option>
-            </select>
-            <button type="button" class="btn" id="btnWriteOutline">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            ${renderDropdown({ id: 'ddOutlineFormat', prefix: 'Format:', icon: 'film', value: format, items: OUTLINE_FORMAT_ITEMS })}
+            <button type="button" class="btn btn-primary" id="btnWriteOutline">
               <i data-lucide="file-text"></i>
               <span>Write outline</span>
             </button>
@@ -440,8 +442,8 @@ export function renderMakeVideo(container, updateChrome) {
       refreshIcons();
     }
 
-    body.querySelector('#outlineFormat')?.addEventListener('change', (e) => {
-      format = e.target.value;
+    wireDropdown(body, 'ddOutlineFormat', (val) => {
+      format = val;
       draft.format = format;
       updatePreview();
     });

@@ -2,7 +2,7 @@
 
 import { api } from './api.js';
 import { navigate } from './state.js';
-import { esc, refreshIcons, renderError, renderLoading, toast } from './ui.js';
+import { esc, refreshIcons, renderDropdown, renderError, renderLoading, toast, wireDropdown } from './ui.js';
 
 export async function renderSettings(container, updateChrome) {
   renderLoading(container, 'Loading settings…');
@@ -10,6 +10,18 @@ export async function renderSettings(container, updateChrome) {
     const data = await api.settings();
     const ai = data.ai || {};
     const channels = data.channels || [];
+    let selectedMyChannel = (channels.find((c) => c.is_mine) || channels[0] || {}).id || '';
+    let selectedAiModel = ai.model || 'gemini-3.5-flash-lite';
+
+    const channelDdItems = channels.length
+      ? channels.map((c) => ({ value: c.id, label: c.name, hint: c.handle || '' }))
+      : [{ value: '', label: 'No channels added yet' }];
+    const modelDdItems = (ai.models || []).map((m) => ({
+      value: m.id,
+      label: m.label,
+      hint: m.id,
+      group: 'Free-Tier Gemini Models',
+    }));
 
     container.innerHTML = `
       <div class="page-header">
@@ -29,12 +41,10 @@ export async function renderSettings(container, updateChrome) {
         <section class="card stack">
           <h2 class="section-title">1. My channel</h2>
           <p class="muted">Your own channel is never counted as competitor proof for ideas.</p>
-          <div class="row">
-            <select class="select" id="selMyChannel" style="flex:1">
-              ${channels.length
-                ? channels.map((c) => `<option value="${esc(c.id)}" ${c.is_mine ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
-                : '<option value="">No channels added yet</option>'}
-            </select>
+          <div class="row" style="gap:10px;flex-wrap:nowrap">
+            <div style="flex:1;min-width:0">
+              ${renderDropdown({ id: 'ddSettingsChannel', icon: 'youtube', value: selectedMyChannel, items: channelDdItems, align: 'left' })}
+            </div>
             <button type="button" class="btn" id="btnSaveMyChannel" ${channels.length ? '' : 'disabled'}>Save</button>
           </div>
         </section>
@@ -47,10 +57,8 @@ export async function renderSettings(container, updateChrome) {
             <input class="input" id="aiKeyInput" type="password" placeholder="${ai.configured ? 'Leave blank to keep current key' : 'Paste your Gemini API key'}" />
           </div>
           <div class="field">
-            <label for="aiModelSelect">Model</label>
-            <select class="select" id="aiModelSelect">
-              ${(ai.models || []).map((m) => `<option value="${esc(m.id)}" ${ai.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
-            </select>
+            <label>Default Model</label>
+            ${renderDropdown({ id: 'ddSettingsModel', icon: 'cpu', value: selectedAiModel, items: modelDdItems, align: 'left' })}
           </div>
           <div class="row">
             <button type="button" class="btn" id="btnTestAi">Test key</button>
@@ -80,8 +88,13 @@ export async function renderSettings(container, updateChrome) {
       </div>
     `;
 
+    container.querySelector('#ddSettingsChannel')?.classList.add('full');
+    container.querySelector('#ddSettingsModel')?.classList.add('full');
+    wireDropdown(container, 'ddSettingsChannel', (val) => { selectedMyChannel = val; });
+    wireDropdown(container, 'ddSettingsModel', (val) => { selectedAiModel = val; });
+
     container.querySelector('#btnSaveMyChannel')?.addEventListener('click', async () => {
-      const id = container.querySelector('#selMyChannel').value;
+      const id = selectedMyChannel;
       if (!id) return;
       if (!window.confirm('Change which channel is marked as yours? Ideas will update right away.')) return;
       try {
@@ -96,7 +109,7 @@ export async function renderSettings(container, updateChrome) {
 
     container.querySelector('#btnSaveAi')?.addEventListener('click', async () => {
       const key = container.querySelector('#aiKeyInput').value.trim();
-      const model = container.querySelector('#aiModelSelect').value;
+      const model = selectedAiModel;
       try {
         const res = await api.saveSettings({
           gemini_model: model,
@@ -128,7 +141,7 @@ export async function renderSettings(container, updateChrome) {
       try {
         const res = await api.testAi({
           api_key: container.querySelector('#aiKeyInput').value.trim(),
-          model: container.querySelector('#aiModelSelect').value,
+          model: selectedAiModel,
         });
         out.textContent = res.message;
       } catch (err) {

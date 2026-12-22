@@ -113,13 +113,13 @@ export async function renderChannels(container, updateChrome) {
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:42px"></th>
+                  <th style="width:38px"></th>
                   <th>Channel</th>
-                  <th>Subscribers</th>
-                  <th>Usual views</th>
-                  <th title="Usual views divided by subscribers — shows how active a channel's audience is">Views / Sub</th>
-                  <th>Hit rate</th>
-                  <th>Last upload</th>
+                  <th class="num-col">Subscribers</th>
+                  <th class="num-col">Usual views</th>
+                  <th class="num-col" title="Usual views divided by subscribers — shows how active a channel's audience is">Views / Sub</th>
+                  <th class="num-col">Hit rate</th>
+                  <th class="num-col">Last upload</th>
                   <th>Latest hit</th>
                 </tr>
               </thead>
@@ -134,24 +134,34 @@ export async function renderChannels(container, updateChrome) {
                       <td>
                         <div class="ch-cell" data-open-channel="${esc(ch.id)}">
                           <img src="${esc(ch.logo_url)}" alt="" />
-                          <div>
-                            <div class="ch-cell-name">
-                              ${esc(ch.name)}
-                              ${ch.is_mine ? '<span class="badge badge-popular" style="margin-left:6px">You</span>' : ''}
+                          <div class="ch-cell-text">
+                            <div class="ch-cell-name ch-cell-name-row">
+                              <span class="ch-cell-name-txt" title="${esc(ch.name)}">${esc(ch.name)}</span>
+                              ${ch.is_mine ? '<span class="badge badge-popular" style="padding:2px 7px;font-size:11px">You</span>' : ''}
                             </div>
-                            <div class="ch-cell-sub">${esc(ch.handle || '')}${ch.uploads_per_month ? ` · ${ch.uploads_per_month}/mo` : ''}</div>
+                            <div class="ch-cell-sub-row">
+                              ${ch.handle ? `<span class="ch-handle-txt" title="${esc(ch.handle)}">${esc(ch.handle)}</span>` : ''}
+                              ${ch.uploads_per_month ? `<span>· ${ch.uploads_per_month}/mo</span>` : ''}
+                            </div>
                           </div>
                         </div>
                       </td>
-                      <td>${fmtNum(ch.subscribers_raw || 0)}</td>
-                      <td>${ch.usual_views ? fmtNum(ch.usual_views) : '<span class="muted">—</span>'}</td>
-                      <td>${ch.views_per_sub_pct != null ? `<span style="color:${ch.views_per_sub_pct >= 15 ? '#34d399' : 'var(--text-2)'};font-weight:600">${ch.views_per_sub_pct}%</span>` : '<span class="muted">—</span>'}</td>
-                      <td>${ch.hit_rate_pct != null ? `${ch.hit_rate_pct}%` : '<span class="muted">—</span>'}</td>
-                      <td>${ch.latest_upload ? esc(fmtDateShort(ch.latest_upload)) : '—'}</td>
+                      <td class="num-col">${fmtNum(ch.subscribers_raw || 0)}</td>
+                      <td class="num-col">${ch.usual_views ? fmtNum(ch.usual_views) : '<span class="muted">—</span>'}</td>
+                      <td class="num-col">${ch.views_per_sub_pct != null ? `<span style="color:${ch.views_per_sub_pct >= 15 ? '#34d399' : 'var(--text-2)'};font-weight:600">${ch.views_per_sub_pct}%</span>` : '<span class="muted">—</span>'}</td>
+                      <td class="num-col">${ch.hit_rate_pct != null ? `${ch.hit_rate_pct}%` : '<span class="muted">—</span>'}</td>
+                      <td class="num-col">${ch.latest_upload ? esc(fmtDateShort(ch.latest_upload)) : '—'}</td>
                       <td>
-                        ${hit
-                          ? `<a href="${esc(hit.url)}" target="_blank" rel="noopener" style="color:var(--text)">${esc(hit.title.slice(0, 40))}${hit.title.length > 40 ? '…' : ''}</a> <span style="color:#34d399;font-size:12.5px;font-weight:600">(${hit.multiplier}×)</span>`
-                          : '<span class="muted">No hits yet</span>'}
+                        ${hit ? `
+                          <div class="latest-hit-cell">
+                            <a class="latest-hit-link" href="${esc(hit.url)}" target="_blank" rel="noopener" title="${esc(hit.title)}">${esc(hit.title)}</a>
+                            <div class="latest-hit-meta">
+                              <span class="hit-mult-mini">${hit.multiplier}× usual</span>
+                              ${hit.views ? `<span>${fmtNum(hit.views)} views</span>` : ''}
+                              ${hit.date ? `<span>· ${esc(fmtDateShort(hit.date))}</span>` : ''}
+                            </div>
+                          </div>
+                        ` : '<span class="muted">No hits yet</span>'}
                       </td>
                     </tr>
                   `;
@@ -193,7 +203,12 @@ export async function renderChannels(container, updateChrome) {
                       <div style="font-size:15px;font-weight:700" class="tabular">${ch.hit_rate_pct != null ? `${ch.hit_rate_pct}%` : '—'}</div>
                     </div>
                   </div>
-                  ${hit ? `<div class="muted" style="font-size:12.5px">Latest hit: <strong style="color:#34d399">${hit.multiplier}× usual</strong> — ${esc(hit.title.slice(0, 48))}</div>` : ''}
+                  ${hit ? `
+                    <div class="latest-hit-meta" style="width:100%;overflow:hidden">
+                      <span class="hit-mult-mini">${hit.multiplier}×</span>
+                      <span class="ellipsis-line" title="${esc(hit.title)}" style="color:var(--text-2);font-size:12.5px">${esc(hit.title)}</span>
+                    </div>
+                  ` : ''}
                 </div>
               `;
             }).join('')}
@@ -773,7 +788,7 @@ export async function renderChannelPage(container, channelId) {
           <div class="intel-kpi">
             <div class="intel-kpi-label">Fastest Velocity</div>
             <div class="intel-kpi-val">${bestVelocityVid && bestVelocityVid.views_per_day ? `${fmtNum(bestVelocityVid.views_per_day)}/day` : '—'}</div>
-            <div class="intel-kpi-sub">${bestVelocityVid ? esc(bestVelocityVid.title.slice(0, 32)) + (bestVelocityVid.title.length > 32 ? '…' : '') : 'No videos yet'}</div>
+            <div class="intel-kpi-sub ellipsis-line" title="${esc(bestVelocityVid ? bestVelocityVid.title : '')}">${bestVelocityVid ? esc(bestVelocityVid.title) : 'No videos yet'}</div>
           </div>
           <div class="intel-kpi">
             <div class="intel-kpi-label">Engagement & Length</div>

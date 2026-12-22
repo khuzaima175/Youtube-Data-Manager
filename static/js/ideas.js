@@ -64,18 +64,24 @@ export async function renderIdeas(container) {
         </div>
       </div>
 
-      <!-- Filter Pills & Honest Coverage Toggle -->
-      <div class="filter-bar">
-        ${FILTERS.map((fl) => `
-          <button type="button" class="chip ${f.label === fl.key ? 'active' : ''}" data-filter-label="${fl.key}">
-            <i data-lucide="${fl.icon}"></i>
-            <span>${fl.label}</span>
-          </button>
-        `).join('')}
-        <label class="toggle-label">
-          <input type="checkbox" id="chkHideMade" ${f.hideMade ? 'checked' : ''} />
-          <span>Hide ideas I already made</span>
-        </label>
+      <!-- Unified Studio Filter Toolbar -->
+      <div class="studio-toolbar">
+        <div class="toolbar-left">
+          <div class="seg-group" role="tablist" aria-label="Filter ideas">
+            ${FILTERS.map((fl) => `
+              <button type="button" class="seg-btn ${f.label === fl.key ? 'active' : ''}" data-filter-label="${fl.key}">
+                <i data-lucide="${fl.icon}" style="width:13px;height:13px"></i>
+                <span>${fl.label}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        <div class="toolbar-right">
+          <label class="toggle-label" style="margin-left:0">
+            <input type="checkbox" id="chkHideMade" ${f.hideMade ? 'checked' : ''} />
+            <span>Hide ideas I already made</span>
+          </label>
+        </div>
       </div>
 
       ${f.q ? `

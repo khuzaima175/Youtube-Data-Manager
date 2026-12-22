@@ -576,6 +576,24 @@
   display: inline-flex;
 }
 
+.dd-wrap.full {
+  display: flex;
+  width: 100%;
+}
+
+.dd-wrap.full .dd-trigger {
+  width: 100%;
+  justify-content: space-between;
+  padding: 10px 13px;
+  font-size: 13.5px;
+}
+
+.dd-wrap.full .dd-menu {
+  width: 100%;
+  left: 0;
+  right: 0;
+}
+
 .dd-trigger {
   display: inline-flex;
   align-items: center;

@@ -625,6 +625,115 @@
   background: linear-gradient(90deg, #10b981, #34d399);
 }
 
+/* ── Polished Channels Table Cells & Ellipsis Discipline ─────────────────── */
+.data-table th,
+.data-table td {
+  vertical-align: middle;
+}
+
+.data-table td.num-col,
+.data-table th.num-col {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.ch-cell-text {
+  min-width: 0;
+  max-width: 220px;
+}
+
+.ch-cell-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ch-cell-name-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ch-cell-sub-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.ch-handle-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 150px;
+}
+
+.latest-hit-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 290px;
+  min-width: 210px;
+}
+
+.latest-hit-link {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+  transition: color 130ms var(--ease);
+}
+
+.latest-hit-link:hover {
+  color: #fff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.latest-hit-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.hit-mult-mini {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 7px;
+  border-radius: var(--radius-full);
+  background: var(--good-soft);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  color: #34d399;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ellipsis-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── Last 10 Videos Bar Fallback (if Chart.js unavailable) ───────────────── */
 .bars-grid {
   display: grid;
