@@ -4,379 +4,149 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>YT Tracker — Creator Intelligence Studio</title>
-  <meta name="description"
-    content="Cinema-grade YouTube creator studio to track competitors, spot breakout video ideas, and craft high-performing titles." />
+  <title>YT Tracker — Know what video to make next</title>
+  <meta name="description" content="Watches channels like yours, finds videos that did much better than usual, and turns them into video ideas you haven't made yet." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet" />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20,400,0,0&display=block"
-    rel="stylesheet" />
-  <link rel="stylesheet" href="static/style.css" />
-
-  <!-- Lucide Vector Icons & Chart.js -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/components.css" />
+  <link rel="stylesheet" href="/static/css/screens.css" />
+  <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js" defer></script>
 </head>
 
 <body>
-  <div id="toast"></div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       APP WORKSPACE (2-PANE SIDEBAR & CANVAS)
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="app-layout">
-    <!-- ── Left Sidebar ─────────────────────────────────────────────────────── -->
-    <aside class="sidebar">
-      <!-- Brand Header -->
-      <div class="sidebar-brand-block">
-        <div class="sidebar-brand" onclick="sp('dash')">
-          <div class="brand-badge">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-          </div>
-          <span class="brand-text">YT Tracker</span>
-        </div>
+  <div class="app-shell" id="appShell">
+    <!-- ── Left Sidebar (Warm Obsidian Studio Shell) ─────────────────────── -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <button type="button" class="brand" data-nav="home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </span>
+          <span class="brand-name">YT Tracker</span>
+        </button>
+
+        <button type="button" class="my-channel-chip" id="sidebarMyChannel" data-nav="channels" hidden title="View your tracked channels"></button>
+
+        <nav class="nav" aria-label="Main navigation">
+          <div class="nav-section-label">Creator Space</div>
+          <button type="button" class="nav-item active" data-nav="home">
+            <i data-lucide="layout-dashboard"></i>
+            <span>Home</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="ideas">
+            <i data-lucide="sparkles"></i>
+            <span>Ideas</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="plan">
+            <i data-lucide="list-checks"></i>
+            <span>My Plan</span>
+            <span class="nav-count" id="navPlanCount" hidden>0</span>
+          </button>
+          <button type="button" class="nav-item" data-nav="channels">
+            <i data-lucide="users"></i>
+            <span>Channels</span>
+            <span class="nav-count" id="navChannelCount" hidden>0</span>
+          </button>
+        </nav>
       </div>
 
-      <!-- Active Channel Selector Pill -->
-      <div class="sidebar-channel-selector" id="sidebarChannelPill" onclick="toggleChannelPicker(event)" title="Click to inspect primary channel">
-        <div class="sb-ch-avatar" id="sbChAvatar">
-          <div class="skel" style="width:28px;height:28px;border-radius:50%"></div>
-        </div>
-        <div class="sb-ch-details">
-          <div class="sb-ch-name" id="sbChName">
-            <div class="skel" style="width:80px;height:13px;border-radius:3px"></div>
-          </div>
-          <div class="sb-ch-sub" id="sbChSubs">
-            <div class="skel" style="width:45px;height:10px;border-radius:2px;margin-top:2px"></div>
-          </div>
-        </div>
-        <i data-lucide="chevrons-up-down" class="sb-ch-chevron"></i>
-      </div>
-
-      <!-- Navigation Links -->
-      <nav class="sidebar-nav">
-        <div class="sb-nav-section-title">Studio</div>
-        <button class="sb-nav-item active" id="sb-nav-dash" onclick="sp('dash')">
-          <i data-lucide="layout-dashboard"></i>
-          <span>Overview</span>
-        </button>
-        <button class="sb-nav-item" id="sb-nav-channels" onclick="sp('channels')">
-          <i data-lucide="users"></i>
-          <span>Competitors</span>
-          <span class="sb-badge" id="sbBadge">0</span>
-        </button>
-        <button class="sb-nav-item" id="sb-nav-radar" onclick="sp('radar')">
-          <i data-lucide="sparkles"></i>
-          <span>Ideas</span>
-        </button>
-        <button class="sb-nav-item" id="sb-nav-studio" onclick="sp('studio')">
+      <div class="sidebar-bottom">
+        <button type="button" class="sidebar-action" id="btnSidebarMake">
           <i data-lucide="clapperboard"></i>
-          <span>Studio</span>
+          <span>Make a Video</span>
         </button>
-      </nav>
-
-      <!-- Sidebar Footer Utility -->
-      <div class="sidebar-footer">
-        <!-- Persistent Compare Tray Pill (Hidden at 0) -->
-        <div class="sb-compare-pill" id="sidebarComparePill" style="display:none" onclick="toggleComparePopover(event)" title="Manage channels in compare set">
-          <i data-lucide="git-compare"></i>
-          <span id="sbCompareText">Compare (0)</span>
-        </div>
-
-        <!-- Refresh Data Button -->
-        <button class="sb-footer-btn" id="sbRefAllBtn" onclick="refreshAll()" title="Refresh telemetry and channels">
-          <i data-lucide="refresh-cw" id="sbRefreshIcon"></i>
-          <span id="sbLastUpdated">Synced just now</span>
+        <button type="button" class="sidebar-action" id="btnSidebarSearch">
+          <i data-lucide="search"></i>
+          <span>Quick Search</span>
+          <kbd class="kbd-hint">⌘K</kbd>
         </button>
-
-        <!-- Command Menu Key Trigger -->
-        <button class="sb-footer-btn" onclick="openCommandPalette()" title="Command Palette">
-          <i data-lucide="terminal"></i>
-          <span>Command Menu</span>
-          <kbd class="sb-kbd">⌘K</kbd>
+        <button type="button" class="sidebar-action" id="btnSignOut" hidden>
+          <i data-lucide="log-out"></i>
+          <span>Sign out</span>
         </button>
       </div>
     </aside>
 
-    <!-- Mobile Sidebar Backdrop Overlay -->
-    <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebar(false)"></div>
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 
-    <!-- ── Main Canvas ──────────────────────────────────────────────────────── -->
-    <div class="main-canvas">
-      <!-- Top Canvas Header -->
-      <header class="canvas-header">
-        <div class="scroll-progress-bar" id="scrollProgressBar"></div>
-        <div style="display:flex;align-items:center;gap:8px;min-width:0">
-          <button class="icon-btn mobile-menu-btn" id="mobileMenuBtn" aria-label="Toggle navigation menu" onclick="toggleSidebar()" style="display:none">
-            <i data-lucide="menu" style="width:16px;height:16px"></i>
+    <!-- ── Main Workspace Canvas ─────────────────────────────────────────── -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn mobile-only" id="btnMobileMenu" aria-label="Open menu">
+            <i data-lucide="menu"></i>
           </button>
-          <div class="canvas-breadcrumbs" id="canvasBreadcrumbs">
+          <div class="breadcrumbs" aria-label="Current page">
             <span class="crumb-root">YT Tracker</span>
-            <span class="crumb-slash">/</span>
-            <span class="crumb-current" id="crumbCurrent">Overview</span>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-current" id="crumbCurrent">Home</span>
           </div>
         </div>
 
-        <div class="canvas-header-actions">
-          <!-- Quick Command / Search Trigger -->
-          <div class="header-search-trigger" onclick="openCommandPalette()">
-            <i data-lucide="search"></i>
-            <span>Find or add channel…</span>
-            <kbd id="topbarKbdLabel">⌘K</kbd>
-          </div>
-
-          <!-- Shortcuts & Help Trigger -->
-          <button class="icon-btn" data-action="help" aria-label="Help & Metric Glossary" onclick="window.GlossaryModal ? window.GlossaryModal.open() : openShortcutsModal()" title="Keyboard Shortcuts & Glossary (?)">
-            <i data-lucide="help-circle" style="width:15px;height:15px"></i>
+        <div class="topbar-right">
+          <form class="search-box" id="globalSearchForm" role="search">
+            <i data-lucide="search" class="search-icon"></i>
+            <input type="search" id="globalSearchInput" placeholder="Search ideas or channels…" autocomplete="off" aria-label="Search ideas or channels" />
+            <kbd class="kbd-hint desktop-only">⌘K</kbd>
+          </form>
+          <button type="button" class="icon-btn" id="btnOpenHelp" aria-label="How it works" title="How YT Tracker works">
+            <i data-lucide="help-circle"></i>
           </button>
-
-          <!-- Settings Trigger -->
-          <button class="icon-btn" id="settingsHeaderBtn" aria-label="Settings & Gemini AI" onclick="openSettingsModal()" title="Settings & Gemini AI" style="position:relative">
-            <i data-lucide="settings" style="width:15px;height:15px"></i>
-            <span class="ai-ready-dot" id="aiReadyDot" style="display:none" title="Gemini AI connected"></span>
+          <button type="button" class="icon-btn" id="btnOpenSettings" aria-label="Settings" title="Settings & AI">
+            <i data-lucide="settings"></i>
           </button>
         </div>
       </header>
 
-      <!-- Canvas Scrollable Body -->
-      <main class="canvas-body" id="canvasBody">
-        <div class="canvas-body-inner">
-          <!-- Staleness Banner -->
-          <div id="stalenessBanner" style="display:none" class="staleness-banner"></div>
-
-          <!-- PAGE 1: OVERVIEW DASHBOARD -->
-          <div class="page on" id="page-dash">
-            <div id="dashMain"></div>
-          </div>
-
-          <!-- PAGE 2: COMPETITORS BENCHMARKING -->
-          <div class="page" id="page-channels">
-            <div id="channelsHeroMount"></div>
-            <div class="channels-summary-strip" id="channelsSummaryStrip"></div>
-            <div id="chTbl"></div>
-          </div>
-
-          <!-- PAGE 3: IDEAS WORTH MAKING -->
-          <div class="page" id="page-radar">
-            <div id="radarMain"></div>
-          </div>
-
-          <!-- PAGE 4: CREATOR STUDIO -->
-          <div class="page" id="page-studio">
-            <div id="studioMain"></div>
-          </div>
-
+      <main class="main" id="mainView">
+        <div class="loading-state">
+          <div class="spinner"></div>
+          <p>Loading your channels and ideas…</p>
         </div>
       </main>
     </div>
   </div>
 
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       PAGE 4: DEEP DIVE FULL-VIEWPORT OVERLAY ROUTE (#page-channel)
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div id="page-channel">
-    <div class="dd-sticky-hdr">
-      <div class="dd-hdr-inner">
-        <div class="dd-hdr-left">
-          <button class="dd-back-btn" onclick="closeDeepDive()">
-            <i data-lucide="arrow-left" style="width:14px;height:14px"></i> Back
-          </button>
-          <div class="dd-ch-summary">
-            <div id="ddLogoWrap"></div>
-            <div>
-              <div class="dd-name" id="ddName">—</div>
-              <div class="dd-sub" id="ddMeta">—</div>
-            </div>
-          </div>
-        </div>
-        <div class="dd-hdr-acts" id="ddActions"></div>
-      </div>
-      <div class="dd-tabs-bar" id="ddTabsWrap">
-        <div class="tabs">
-          <button class="tab on" id="ddTab-overview" onclick="switchDDTab('overview')">Overview</button>
-          <button class="tab" id="ddTab-videos" onclick="switchDDTab('videos')">Videos</button>
-          <button class="tab" id="ddTab-growth" onclick="switchDDTab('growth')">Growth</button>
-          <button class="tab" id="ddTab-compare" onclick="switchDDTab('compare')">Compare</button>
-          <button class="tab" id="ddTab-topics" onclick="switchDDTab('topics')">Topics</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="dd-body">
-      <div class="dd-panel on" id="ddPanel-overview"></div>
-      <div class="dd-panel" id="ddPanel-videos"></div>
-      <div class="dd-panel" id="ddPanel-growth"></div>
-      <div class="dd-panel" id="ddPanel-compare"></div>
-      <div class="dd-panel" id="ddPanel-topics"></div>
-    </div>
-  </div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       COMMAND PALETTE MODAL (Ctrl+K)
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="cmd-ovrl" id="cmdOvrl" onclick="closeCommandPalette()"></div>
-  <div class="cmd-pal" id="cmdPal">
-    <div class="cmd-inp-wrap">
-      <i data-lucide="terminal" style="width:16px;height:16px;color:var(--t3)"></i>
-      <input class="cmd-inp" id="cmdInp" type="text" placeholder="Type a channel name or command…" autocomplete="off" />
-      <span class="badge bdg-dim">ESC to close</span>
-    </div>
-    <div class="cmd-list" id="cmdList"></div>
-    <div class="cmd-foot">
-      <span>Navigation: <strong style="color:var(--t2)">↑ ↓</strong> to select</span>
-      <span>Execute: <strong style="color:var(--t2)">Enter</strong></span>
-    </div>
-  </div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       HELP & METRIC GLOSSARY MODAL (?)
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="cmd-ovrl" id="scOvrl" onclick="closeShortcutsModal()"></div>
-  <div class="sc-modal" id="scModal">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-      <div class="vid-seg" id="helpModalSeg">
-        <button class="vid-seg-btn on" id="helpTabShortcuts" onclick="switchHelpTab('shortcuts')">Shortcuts</button>
-        <button class="vid-seg-btn" id="helpTabGlossary" onclick="switchHelpTab('glossary')">Metric Glossary</button>
-      </div>
-      <button class="icon-btn" aria-label="Close shortcuts modal" onclick="closeShortcutsModal()"><i data-lucide="x" style="width:14px;height:14px"></i></button>
-    </div>
-
-    <!-- Panel 1: Shortcuts -->
-    <div id="helpPanelShortcuts" style="display:flex;flex-direction:column;gap:10px;font-size:13px">
-      <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--t2)">Quick Search</span><span class="badge bdg-dim">/</span></div>
-      <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--t2)">Command Palette</span><span class="badge bdg-dim">Ctrl + K / ⌘ + K</span></div>
-      <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--t2)">Close Overlays / Modals</span><span class="badge bdg-dim">Esc</span></div>
-      <div style="display:flex;justify-content:space-between;align-items:center"><span style="color:var(--t2)">Shortcuts & Glossary</span><span class="badge bdg-dim">?</span></div>
-    </div>
-
-    <!-- Panel 2: Metric Glossary -->
-    <div id="helpPanelGlossary" style="display:none;flex-direction:column;gap:12px;max-height:65vh;font-size:12.5px">
-      <div style="position:relative;margin-bottom:6px">
-        <i data-lucide="search" style="width:13px;height:13px;color:var(--text-3);position:absolute;left:10px;top:50%;transform:translateY(-50%)"></i>
-        <input type="text" id="glossarySearchInput" placeholder="Search metrics, formulas, or concepts…"
-          style="width:100%;padding:7px 10px 7px 30px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--r-sm);color:var(--text-1);font-size:12px;outline:none"
-          oninput="renderGlossaryList(this.value)" />
-      </div>
-      <div id="glossaryTermsList" style="display:flex;flex-direction:column;gap:10px;overflow-y:auto;max-height:52vh;padding-right:4px"></div>
-    </div>
-  </div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       COMPARE CHANNEL POPOVER
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="compare-popover" id="comparePopover">
-    <div class="compare-popover-hdr">
-      <span>Select Channels (Max 5)</span>
-      <span style="cursor:pointer;color:var(--t3)" onclick="toggleComparePopover(event)">✕</span>
-    </div>
-    <div style="margin-bottom:8px">
-      <input type="text" id="compareFilterInput" placeholder="Filter channels…"
-        style="width:100%;padding:6px 10px;font-size:11px;background:var(--bg-3);border:1px solid var(--line-1);border-radius:var(--r-s);color:var(--t1);outline:none"
-        oninput="filterComparePopover(this.value)" />
-    </div>
-    <div class="compare-popover-list" id="comparePopoverList"></div>
-    <div id="compareNowWrap" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line-1);display:none">
-      <button class="btn btn-acc btn-sm" style="width:100%" onclick="openCompareSet()">
-        Compare Selected Now →
-      </button>
-    </div>
-  </div>
-
-  <!-- Popovers -->
-  <div class="my-pulse-popover" id="myPulsePopover"></div>
-  <div class="bell-inbox-popover" id="bellPopover"></div>
-  <div class="nav-overflow-popover" id="navOverflowPopover" role="menu" aria-label="More Options"></div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       AI TITLE & PACKAGING SYNTHESIZER MODAL
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="cmd-ovrl" id="aiSynthOvrl" onclick="closeAiSynthesizerModal()"></div>
-  <div class="sc-modal ai-synth-modal" id="aiSynthModal" style="max-width:760px;width:95vw">
-    <div id="aiSynthModalContent"></div>
-  </div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       SETTINGS & GEMINI AI MODAL
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="cmd-ovrl" id="settingsOvrl" onclick="closeSettingsModal()"></div>
-  <div class="sc-modal studio-modal" id="settingsModal" style="max-width:620px;width:94vw;padding:22px">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px">
-      <div style="display:flex;align-items:center;gap:10px">
-        <div class="modal-icon-chip"><i data-lucide="settings" style="width:16px;height:16px"></i></div>
-        <div>
-          <div style="font-size:16px;font-weight:700;color:var(--text-1)">Studio Settings</div>
-          <div style="font-size:12px;color:var(--text-3)">Connect a free Gemini API key, tune topics, or back up your workspace</div>
-        </div>
-      </div>
-      <button class="icon-btn" aria-label="Close settings modal" onclick="closeSettingsModal()">
-        <i data-lucide="x" style="width:15px;height:15px"></i>
-      </button>
-    </div>
-
-    <div class="vid-seg" id="settingsModalSeg" style="margin-bottom:18px">
-      <button class="vid-seg-btn on" id="setTabAi" onclick="switchSettingsTab('ai')">Gemini AI</button>
-      <button class="vid-seg-btn" id="setTabWorkspace" onclick="switchSettingsTab('workspace')">Workspace</button>
-      <button class="vid-seg-btn" id="setTabData" onclick="switchSettingsTab('data')">Backup &amp; Reset</button>
-    </div>
-
-    <div id="settingsPanelBody" style="max-height:62vh;overflow-y:auto;padding-right:4px"></div>
-  </div>
-
-  <!-- ══════════════════════════════════════════════════════════════════════════
-       AI CHANNEL COACH MODAL
-       ══════════════════════════════════════════════════════════════════════════ -->
-  <div class="cmd-ovrl" id="coachOvrl" onclick="closeChannelCoachModal()"></div>
-  <div class="sc-modal studio-modal" id="coachModal" style="max-width:760px;width:95vw;padding:22px">
-    <div id="coachModalContent"></div>
-  </div>
-
   <!-- Mobile Bottom Tab Navigation -->
-  <nav class="mobile-bottom-nav" id="mobileBottomNav" aria-label="Mobile navigation">
-    <button class="mobile-tab on" id="m-tab-dash" onclick="sp('dash')" aria-label="Overview">
+  <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+    <button type="button" class="mobile-tab active" data-nav="home">
       <i data-lucide="layout-dashboard"></i>
-      <span>Overview</span>
+      <span>Home</span>
     </button>
-    <button class="mobile-tab" id="m-tab-channels" onclick="sp('channels')" aria-label="Competitors">
-      <i data-lucide="users"></i>
-      <span>Competitors</span>
-    </button>
-    <button class="mobile-tab" id="m-tab-radar" onclick="sp('radar')" aria-label="Ideas">
+    <button type="button" class="mobile-tab" data-nav="ideas">
       <i data-lucide="sparkles"></i>
       <span>Ideas</span>
     </button>
-    <button class="mobile-tab" id="m-tab-studio" onclick="sp('studio')" aria-label="Studio">
-      <i data-lucide="clapperboard"></i>
-      <span>Studio</span>
+    <button type="button" class="mobile-tab" data-nav="plan">
+      <i data-lucide="list-checks"></i>
+      <span>My Plan</span>
+    </button>
+    <button type="button" class="mobile-tab" data-nav="channels">
+      <i data-lucide="users"></i>
+      <span>Channels</span>
     </button>
   </nav>
 
-  <!-- Floating Glass Compare Dock -->
-  <div class="compare-dock" id="compareDock" role="region" aria-label="Compare selected channels"></div>
+  <!-- Reusable Glass Dialog Modal -->
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-header">
+        <h2 id="modalTitle"></h2>
+        <button type="button" class="icon-btn" id="modalCloseBtn" aria-label="Close">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
 
-  <!-- Core Modular JS Application Engine -->
-  <script src="static/js/ui/format.js" defer></script>
-  <script src="static/js/data/glossary.js" defer></script>
-  <script src="static/js/state.js" defer></script>
-  <script src="static/js/api.js" defer></script>
-  <script src="static/js/nlp-topics.js" defer></script>
-  <script src="static/js/timing.js" defer></script>
-  <script src="static/js/dashboard.js" defer></script>
-  <script src="static/js/channels.js" defer></script>
-  <script src="static/js/studio.js" defer></script>
-  <script src="static/js/deep-dive.js" defer></script>
-  <script src="static/js/settings-inbox.js" defer></script>
-  <script src="static/js/report-gamification.js" defer></script>
-  <script src="static/js/ui/menu.js" defer></script>
-  <script src="static/js/ui/tooltip.js" defer></script>
-  <script src="static/js/ui/sheet.js" defer></script>
-  <script src="static/js/ui/glossary-modal.js" defer></script>
-  <script src="static/js/ui/countup.js" defer></script>
-  <script src="static/js/ui/reveal.js" defer></script>
-  <script src="static/js/main.js" defer></script>
+  <script type="module" src="/static/js/main.js"></script>
 </body>
 
 </html>

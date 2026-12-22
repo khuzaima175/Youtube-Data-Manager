@@ -1,0 +1,506 @@
+"""
+db.py — All Supabase database reads and writes for YT Tracker.
+
+Tables used:
+  - channels (with is_mine flag, backward-compatible with is_primary)
+  - videos
+  - snapshots (channel daily stats)
+  - video_snapshots (daily view counts for videos under 60 days old)
+  - plan_items (My Plan cards)
+  - dismissed_ideas ("Not interested" ideas)
+  - app_settings (replaces settings.json on disk)
+  - quota_ledger (YouTube API daily unit counter)
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import uuid
+from datetime import datetime, timezone
+from typing import Any
+
+from supabase import Client, create_client
+
+_local = threading.local()
+
+# In-memory fallback only if Supabase tables have not been created yet.
+_mem_settings: dict[str, Any] = {}
+_mem_plan: dict[str, dict[str, Any]] = {}
+_mem_dismissed: dict[str, dict[str, Any]] = {}
+_mem_quota: dict[str, int] = {}
+_mem_lock = threading.Lock()
+
+DEFAULT_APP_SETTINGS: dict[str, Any] = {
+    "gemini_api_key": "",
+    "gemini_model": "gemini-3.5-flash-lite",
+    "ignored_words": [],
+    "setup_done": False,
+}
+
+
+def get_sb() -> Client:
+    """Return a thread-local cached Supabase client."""
+    url = os.getenv("SUPABASE_URL", "")
+    key = os.getenv("SUPABASE_SERVICE_KEY", "")
+    if not url or not key:
+        raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_KEY must be set.")
+    cached_url = getattr(_local, "sb_url", None)
+    if not hasattr(_local, "sb") or cached_url != url:
+        _local.sb = create_client(url, key)
+        _local.sb_url = url
+    return _local.sb
+
+
+def is_db_configured() -> bool:
+    return bool(os.getenv("SUPABASE_URL") and os.getenv("SUPABASE_SERVICE_KEY"))
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _normalize_channel(row: dict[str, Any]) -> dict[str, Any]:
+    out = dict(row)
+    mine = bool(out.get("is_mine")) if "is_mine" in out and out.get("is_mine") is not None else bool(out.get("is_primary"))
+    out["is_mine"] = mine
+    out["is_primary"] = mine
+    return out
+
+
+# ── Channels ──────────────────────────────────────────────────────────────────
+
+def load_channels() -> list[dict[str, Any]]:
+    try:
+        sb = get_sb()
+        r = sb.table("channels").select("*").order("added_at").execute()
+        return [_normalize_channel(row) for row in (r.data or [])]
+    except Exception as exc:
+        print(f"[db] load_channels failed: {exc}")
+        return []
+
+
+def add_channel(channel: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(channel)
+    mine = bool(payload.get("is_mine") or payload.get("is_primary"))
+    payload["is_primary"] = mine
+    payload["is_mine"] = mine
+    sb = get_sb()
+    try:
+        sb.table("channels").insert(payload).execute()
+    except Exception as exc:
+        # Backward-compat if is_mine column migration hasn't run yet
+        if "is_mine" in str(exc):
+            payload.pop("is_mine", None)
+            sb.table("channels").insert(payload).execute()
+        else:
+            raise
+    return _normalize_channel({**payload, "is_mine": mine})
+
+
+def update_channel(channel_id: str, fields: dict[str, Any]) -> None:
+    payload = dict(fields)
+    if "is_mine" in payload:
+        payload["is_primary"] = bool(payload["is_mine"])
+    sb = get_sb()
+    try:
+        sb.table("channels").update(payload).eq("id", channel_id).execute()
+    except Exception as exc:
+        if "is_mine" in str(exc):
+            payload.pop("is_mine", None)
+            sb.table("channels").update(payload).eq("id", channel_id).execute()
+        else:
+            raise
+
+
+def set_mine_channel(channel_id: str) -> list[dict[str, Any]]:
+    """Mark one channel as yours and clear the flag on all others."""
+    channels = load_channels()
+    target_exists = any(c["id"] == channel_id for c in channels)
+    if not target_exists:
+        return channels
+    for ch in channels:
+        is_target = ch["id"] == channel_id
+        if bool(ch.get("is_mine")) != is_target or bool(ch.get("is_primary")) != is_target:
+            update_channel(ch["id"], {"is_mine": is_target, "is_primary": is_target})
+            ch["is_mine"] = is_target
+            ch["is_primary"] = is_target
+    return channels
+
+
+def delete_channel(channel_id: str) -> None:
+    sb = get_sb()
+    sb.table("channels").delete().eq("id", channel_id).execute()
+
+
+# ── Videos ────────────────────────────────────────────────────────────────────
+
+def upsert_videos(channel_id: str, videos: list[dict[str, Any]]) -> int:
+    """Persist video rows to Supabase videos table in batches of 100."""
+    if not videos:
+        return 0
+    now_iso = _now_iso()
+    rows = []
+    for v in videos:
+        vid_id = v.get("id") or v.get("video_id")
+        if not vid_id:
+            continue
+        pub = v.get("published_at") or v.get("date") or ""
+        if pub and len(pub) == 10:
+            pub = f"{pub}T00:00:00Z"
+        if not pub:
+            continue
+        rows.append({
+            "video_id": str(vid_id),
+            "channel_id": channel_id,
+            "title": str(v.get("title") or ""),
+            "published_at": pub,
+            "duration_seconds": int(v.get("duration_secs") or v.get("duration_seconds") or 0),
+            "views": int(v.get("view_count") if v.get("view_count") is not None else (v.get("views_raw") or 0)),
+            "likes": int(v.get("like_count") or 0),
+            "comments": int(v.get("comment_count") or 0),
+            "thumbnail_url": str(v.get("thumb") or v.get("thumbnail_url") or ""),
+            "thumbnail_width": int(v.get("thumbnail_width") or 0),
+            "thumbnail_height": int(v.get("thumbnail_height") or 0),
+            "is_short": bool(v.get("is_short", False)),
+            "last_synced_at": now_iso,
+        })
+    if not rows:
+        return 0
+    try:
+        sb = get_sb()
+        for i in range(0, len(rows), 100):
+            sb.table("videos").upsert(rows[i:i + 100], on_conflict="video_id").execute()
+        return len(rows)
+    except Exception as exc:
+        print(f"[db] upsert_videos failed for {channel_id}: {exc}")
+        return 0
+
+
+def load_videos(channel_id: str | None = None, limit: int = 10000) -> list[dict[str, Any]]:
+    """Load persisted videos from Supabase, normalized for ideas.py and API output."""
+    try:
+        sb = get_sb()
+        all_rows: list[dict[str, Any]] = []
+        page_size = 1000
+        offset = 0
+        while len(all_rows) < limit:
+            q = sb.table("videos").select("*").order("published_at", desc=True)
+            if channel_id:
+                q = q.eq("channel_id", channel_id)
+            r = q.range(offset, offset + page_size - 1).execute()
+            batch = r.data or []
+            if not batch:
+                break
+            all_rows.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += page_size
+        return [_normalize_video(row) for row in all_rows[:limit]]
+    except Exception as exc:
+        print(f"[db] load_videos failed: {exc}")
+        return []
+
+
+def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
+    vid_id = row.get("video_id") or row.get("id") or ""
+    views = int(row.get("views") if row.get("views") is not None else (row.get("view_count") or row.get("views_raw") or 0))
+    dur_s = int(row.get("duration_seconds") if row.get("duration_seconds") is not None else (row.get("duration_secs") or 0))
+    pub = str(row.get("published_at") or row.get("date") or "")
+    thumb = str(row.get("thumbnail_url") or row.get("thumb") or f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg")
+    return {
+        "id": vid_id,
+        "channel_id": row.get("channel_id", ""),
+        "title": row.get("title", ""),
+        "published_at": pub,
+        "date": pub[:10] if pub else "",
+        "url": f"https://www.youtube.com/watch?v={vid_id}" if vid_id else "",
+        "thumb": thumb,
+        "thumbnail_width": int(row.get("thumbnail_width") or 0),
+        "thumbnail_height": int(row.get("thumbnail_height") or 0),
+        "duration_secs": dur_s,
+        "view_count": views,
+        "views_raw": views,
+        "like_count": int(row.get("likes") or row.get("like_count") or 0),
+        "comment_count": int(row.get("comments") or row.get("comment_count") or 0),
+        "is_short": bool(row.get("is_short", False)),
+        "last_synced_at": row.get("last_synced_at") or "",
+    }
+
+
+def load_last_video_sync() -> str | None:
+    """Return ISO timestamp of the newest last_synced_at across channels/videos."""
+    try:
+        sb = get_sb()
+        r = sb.table("videos").select("last_synced_at").order("last_synced_at", desc=True).limit(1).execute()
+        if r.data and r.data[0].get("last_synced_at"):
+            return r.data[0]["last_synced_at"]
+    except Exception:
+        pass
+    return None
+
+
+# ── Channel & Video Snapshots ─────────────────────────────────────────────────
+
+def load_snapshots() -> dict[str, list[dict[str, Any]]]:
+    try:
+        sb = get_sb()
+        r = sb.table("snapshots").select("*").order("date").execute()
+        result: dict[str, list[dict[str, Any]]] = {}
+        for row in (r.data or []):
+            cid = row["channel_id"]
+            result.setdefault(cid, []).append({
+                "date": row["date"],
+                "subscribers": row["subscribers"],
+                "views": row["views"],
+            })
+        return result
+    except Exception as exc:
+        print(f"[db] load_snapshots failed: {exc}")
+        return {}
+
+
+def save_channel_snapshot(channel_id: str, subscribers: int, total_views: int) -> None:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    try:
+        sb = get_sb()
+        sb.table("snapshots").upsert({
+            "channel_id": channel_id,
+            "date": today,
+            "subscribers": int(subscribers),
+            "views": int(total_views),
+        }, on_conflict="channel_id,date").execute()
+    except Exception as exc:
+        print(f"[db] save_channel_snapshot failed: {exc}")
+
+
+def save_video_snapshots(rows: list[dict[str, Any]]) -> int:
+    """Save daily view counts for videos under 60 days old."""
+    if not rows:
+        return 0
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    payload = [
+        {
+            "video_id": str(r["video_id"]),
+            "channel_id": str(r["channel_id"]),
+            "snapshot_date": r.get("snapshot_date") or today,
+            "views": int(r.get("views") or 0),
+        }
+        for r in rows
+        if r.get("video_id") and r.get("channel_id")
+    ]
+    if not payload:
+        return 0
+    try:
+        sb = get_sb()
+        for i in range(0, len(payload), 100):
+            sb.table("video_snapshots").upsert(
+                payload[i:i + 100],
+                on_conflict="video_id,snapshot_date",
+            ).execute()
+        return len(payload)
+    except Exception as exc:
+        print(f"[db] save_video_snapshots skipped/failed: {exc}")
+        return 0
+
+
+# ── App Settings (replaces settings.json on disk) ─────────────────────────────
+
+def load_app_settings() -> dict[str, Any]:
+    """Load settings from Supabase app_settings table (never from disk)."""
+    merged = dict(DEFAULT_APP_SETTINGS)
+    try:
+        sb = get_sb()
+        r = sb.table("app_settings").select("key,value").execute()
+        for row in (r.data or []):
+            k = row.get("key")
+            if k:
+                merged[k] = row.get("value")
+        return merged
+    except Exception as exc:
+        print(f"[db] load_app_settings fallback: {exc}")
+        with _mem_lock:
+            merged.update(_mem_settings)
+        return merged
+
+
+def save_app_settings(updates: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """Persist settings keys to app_settings table. Returns (settings, storage_mode)."""
+    now_iso = _now_iso()
+    rows = [
+        {"key": str(k), "value": v, "updated_at": now_iso}
+        for k, v in updates.items()
+    ]
+    storage = "db"
+    try:
+        sb = get_sb()
+        sb.table("app_settings").upsert(rows, on_conflict="key").execute()
+    except Exception as exc:
+        print(f"[db] save_app_settings fallback (run migration_simplify.sql): {exc}")
+        storage = "memory"
+        with _mem_lock:
+            _mem_settings.update(updates)
+    return load_app_settings(), storage
+
+
+# ── Plan Items (My Plan — replaces localStorage My Pipeline) ──────────────────
+
+VALID_PLAN_STAGES = ("ideas", "making", "published")
+
+
+def list_plan_items() -> tuple[list[dict[str, Any]], str]:
+    try:
+        sb = get_sb()
+        r = sb.table("plan_items").select("*").order("updated_at", desc=True).execute()
+        return (r.data or []), "db"
+    except Exception as exc:
+        print(f"[db] list_plan_items fallback: {exc}")
+        with _mem_lock:
+            items = sorted(_mem_plan.values(), key=lambda x: x.get("updated_at", ""), reverse=True)
+        return items, "memory"
+
+
+def create_plan_item(data: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    stage = str(data.get("stage") or "ideas").lower()
+    if stage not in VALID_PLAN_STAGES:
+        stage = "ideas"
+    now_iso = _now_iso()
+    item = {
+        "id": str(data.get("id") or f"plan_{uuid.uuid4().hex[:12]}"),
+        "idea_id": str(data.get("idea_id") or "") or None,
+        "idea_name": str(data.get("idea_name") or "").strip(),
+        "title": str(data.get("title") or "").strip() or "Untitled video idea",
+        "stage": stage,
+        "format": str(data.get("format") or "tutorial").strip().lower(),
+        "outline": data.get("outline") if isinstance(data.get("outline"), dict) else {},
+        "notes": str(data.get("notes") or "").strip(),
+        "linked_video_id": str(data.get("linked_video_id") or "") or None,
+        "linked_video_title": str(data.get("linked_video_title") or "") or None,
+        "linked_video_published_at": str(data.get("linked_video_published_at") or "") or None,
+        "created_at": now_iso,
+        "updated_at": now_iso,
+    }
+    try:
+        sb = get_sb()
+        sb.table("plan_items").insert(item).execute()
+        return item, "db"
+    except Exception as exc:
+        print(f"[db] create_plan_item fallback: {exc}")
+        with _mem_lock:
+            _mem_plan[item["id"]] = item
+        return item, "memory"
+
+
+def update_plan_item(item_id: str, updates: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+    allowed = {
+        "idea_id", "idea_name", "title", "stage", "format", "outline", "notes",
+        "linked_video_id", "linked_video_title", "linked_video_published_at",
+    }
+    patch = {k: v for k, v in updates.items() if k in allowed}
+    if "stage" in patch and patch["stage"] not in VALID_PLAN_STAGES:
+        patch["stage"] = "ideas"
+    patch["updated_at"] = _now_iso()
+    try:
+        sb = get_sb()
+        r = sb.table("plan_items").update(patch).eq("id", item_id).execute()
+        return (r.data[0] if r.data else None), "db"
+    except Exception as exc:
+        print(f"[db] update_plan_item fallback: {exc}")
+        with _mem_lock:
+            cur = _mem_plan.get(item_id)
+            if not cur:
+                return None, "memory"
+            cur = {**cur, **patch}
+            _mem_plan[item_id] = cur
+            return cur, "memory"
+
+
+def delete_plan_item(item_id: str) -> str:
+    try:
+        sb = get_sb()
+        sb.table("plan_items").delete().eq("id", item_id).execute()
+        return "db"
+    except Exception as exc:
+        print(f"[db] delete_plan_item fallback: {exc}")
+        with _mem_lock:
+            _mem_plan.pop(item_id, None)
+        return "memory"
+
+
+# ── Dismissed Ideas ("Not interested") ────────────────────────────────────────
+
+def list_dismissed_ideas() -> set[str]:
+    try:
+        sb = get_sb()
+        r = sb.table("dismissed_ideas").select("idea_id").execute()
+        return {row["idea_id"] for row in (r.data or []) if row.get("idea_id")}
+    except Exception:
+        with _mem_lock:
+            return set(_mem_dismissed.keys())
+
+
+def dismiss_idea(idea_id: str, idea_name: str = "") -> str:
+    now_iso = _now_iso()
+    row = {"idea_id": str(idea_id), "idea_name": str(idea_name), "dismissed_at": now_iso}
+    try:
+        sb = get_sb()
+        sb.table("dismissed_ideas").upsert(row, on_conflict="idea_id").execute()
+        return "db"
+    except Exception:
+        with _mem_lock:
+            _mem_dismissed[str(idea_id)] = row
+        return "memory"
+
+
+def undismiss_idea(idea_id: str) -> str:
+    try:
+        sb = get_sb()
+        sb.table("dismissed_ideas").delete().eq("idea_id", str(idea_id)).execute()
+        return "db"
+    except Exception:
+        with _mem_lock:
+            _mem_dismissed.pop(str(idea_id), None)
+        return "memory"
+
+
+# ── Quota Ledger ──────────────────────────────────────────────────────────────
+
+def get_pacific_date_str() -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
+    except Exception:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def get_daily_quota_spend() -> int:
+    pt_date = get_pacific_date_str()
+    try:
+        sb = get_sb()
+        r = sb.table("quota_ledger").select("units_spent").eq("ledger_date", pt_date).limit(1).execute()
+        if r.data:
+            return int(r.data[0].get("units_spent") or 0)
+    except Exception:
+        pass
+    with _mem_lock:
+        return _mem_quota.get(pt_date, 0)
+
+
+def record_quota_spend(units: int = 1) -> int:
+    pt_date = get_pacific_date_str()
+    with _mem_lock:
+        _mem_quota[pt_date] = _mem_quota.get(pt_date, 0) + units
+        mem_val = _mem_quota[pt_date]
+    try:
+        sb = get_sb()
+        r = sb.table("quota_ledger").select("units_spent").eq("ledger_date", pt_date).limit(1).execute()
+        db_val = int(r.data[0].get("units_spent") or 0) if r.data else 0
+        new_val = max(mem_val, db_val + units)
+        sb.table("quota_ledger").upsert({
+            "ledger_date": pt_date,
+            "units_spent": new_val,
+            "circuit_breaker_active": new_val >= 8500,
+        }, on_conflict="ledger_date").execute()
+        return new_val
+    except Exception:
+        return mem_val

@@ -1,0 +1,147 @@
+// ideas.js — Warm Obsidian Ideas Gallery backed strictly by real hit videos.
+
+import { api } from './api.js';
+import { navigate, state } from './state.js';
+import { esc, refreshIcons, renderError, renderIdeaCard, renderLoading, toast } from './ui.js';
+
+const FILTERS = [
+  { key: 'all', icon: 'layers', label: 'All Ideas' },
+  { key: 'gap', icon: 'target', label: 'Gaps' },
+  { key: 'repeat', icon: 'star', label: 'Do it again' },
+  { key: 'popular', icon: 'repeat', label: 'Always popular' },
+  { key: 'rising', icon: 'trending-up', label: 'Trending up' },
+];
+
+export async function renderIdeas(container) {
+  renderLoading(container, 'Finding ideas from hit videos…');
+  try {
+    const f = state.ideasFilter;
+    const data = await api.ideas({
+      label: f.label,
+      q: f.q,
+      hideMade: f.hideMade,
+      includeWeak: f.includeWeak,
+    });
+
+    container.innerHTML = `
+      <!-- Cinema Hero Header -->
+      <section class="cinema-hero hero-ideas">
+        <div>
+          <div class="cinema-eyebrow">
+            <span class="live-dot"></span>
+            <span>${data.ideas.length} idea${data.ideas.length === 1 ? '' : 's'} shown · ${data.my_loaded_videos || 0} of your videos checked</span>
+          </div>
+          <h1 class="cinema-title">Ideas Worth <em>Making</em></h1>
+          <p class="cinema-sub">Every idea comes from real videos that got 2× or more of their channel's usual views. Your own channel is never counted as competitor proof.</p>
+        </div>
+        <div class="cinema-actions">
+          <button type="button" class="btn btn-primary" id="btnRefreshIdeas">
+            <i data-lucide="refresh-cw"></i>
+            <span>Refresh ideas</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Plain-English Quick Guide Strip -->
+      <div class="guide-strip">
+        <div class="guide-item">
+          <span class="badge badge-gap"><i data-lucide="target"></i>Gap</span>
+          <span>2+ other channels got a hit on this, and you haven't made it yet.</span>
+        </div>
+        <div class="guide-item">
+          <span class="badge badge-popular"><i data-lucide="repeat"></i>Always popular</span>
+          <span>Hits across 3+ other channels over the last 6 months.</span>
+        </div>
+        <div class="guide-item">
+          <span class="badge badge-rising"><i data-lucide="trending-up"></i>Trending up</span>
+          <span>More hits in the last 30 days than the 60 days before.</span>
+        </div>
+      </div>
+
+      <!-- Filter Pills & Honest Coverage Toggle -->
+      <div class="filter-bar">
+        ${FILTERS.map((fl) => `
+          <button type="button" class="chip ${f.label === fl.key ? 'active' : ''}" data-filter-label="${fl.key}">
+            <i data-lucide="${fl.icon}"></i>
+            <span>${fl.label}</span>
+          </button>
+        `).join('')}
+        <label class="toggle-label">
+          <input type="checkbox" id="chkHideMade" ${f.hideMade ? 'checked' : ''} />
+          <span>Hide ideas I already made</span>
+        </label>
+      </div>
+
+      ${f.q ? `
+        <div class="row-between notice" style="margin-bottom:16px">
+          <span>Showing ideas matching "<strong>${esc(f.q)}</strong>"</span>
+          <button type="button" class="btn btn-text btn-sm" id="btnClearIdeaSearch">Clear search</button>
+        </div>
+      ` : ''}
+
+      ${data.ideas.length ? `
+        <div class="ideas-grid">
+          ${data.ideas.map((idea) => renderIdeaCard(idea)).join('')}
+        </div>
+      ` : `
+        <div class="card empty-state">
+          <p>No ideas match this filter right now.</p>
+          <button type="button" class="btn" id="btnResetFilters">Show all ideas</button>
+        </div>
+      `}
+
+      ${data.hidden_weak_count > 0 ? `
+        <div style="margin-top:22px;text-align:center">
+          <button type="button" class="btn" id="btnShowWeak">
+            <i data-lucide="plus"></i>
+            <span>Show ${data.hidden_weak_count} early signal${data.hidden_weak_count === 1 ? '' : 's'} (1 hit video)</span>
+          </button>
+        </div>
+      ` : ''}
+    `;
+
+    container.querySelectorAll('[data-open-idea]').forEach((btn) => {
+      btn.addEventListener('click', () => navigate('idea', { id: btn.dataset.openIdea }));
+    });
+    container.querySelectorAll('[data-filter-label]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.ideasFilter.label = btn.dataset.filterLabel;
+        renderIdeas(container);
+      });
+    });
+    container.querySelector('#chkHideMade')?.addEventListener('change', (e) => {
+      state.ideasFilter.hideMade = e.target.checked;
+      renderIdeas(container);
+    });
+    container.querySelector('#btnShowWeak')?.addEventListener('click', () => {
+      state.ideasFilter.includeWeak = true;
+      renderIdeas(container);
+    });
+    container.querySelector('#btnClearIdeaSearch')?.addEventListener('click', () => {
+      state.ideasFilter.q = '';
+      const input = document.getElementById('globalSearchInput');
+      if (input) input.value = '';
+      renderIdeas(container);
+    });
+    container.querySelector('#btnResetFilters')?.addEventListener('click', () => {
+      state.ideasFilter = { label: 'all', q: '', hideMade: false, includeWeak: false };
+      renderIdeas(container);
+    });
+    container.querySelector('#btnRefreshIdeas')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api.ideas({ refresh: true });
+        toast('Ideas refreshed.');
+        renderIdeas(container);
+      } catch (err) {
+        toast(err.message);
+        btn.disabled = false;
+      }
+    });
+
+    refreshIcons();
+  } catch (err) {
+    renderError(container, err.message, () => renderIdeas(container));
+  }
+}
