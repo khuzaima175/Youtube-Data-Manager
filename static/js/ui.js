@@ -74,6 +74,98 @@ export function closeModal() {
   if (backdrop) backdrop.hidden = true;
 }
 
+// ── Reusable Glassmorphic Dropdown Component ─────────────────────────────────
+let _ddGlobalBound = false;
+function _ensureDropdownGlobalListeners() {
+  if (_ddGlobalBound) return;
+  _ddGlobalBound = true;
+  document.addEventListener('click', (e) => {
+    document.querySelectorAll('.dd-wrap.open').forEach((wrap) => {
+      if (!wrap.contains(e.target)) wrap.classList.remove('open');
+    });
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      document.querySelectorAll('.dd-wrap.open').forEach((w) => w.classList.remove('open'));
+    }
+  });
+}
+
+/**
+ * Render HTML for a custom glassmorphic dropdown.
+ * items: [{ value, label, hint?, group? }]
+ */
+export function renderDropdown({ id, prefix = '', icon = 'arrow-up-down', value = '', items = [], align = 'right' }) {
+  const active = items.find((it) => it.value === value) || items[0] || { label: '' };
+  let lastGroup = null;
+  const menuHtml = items.map((it) => {
+    let groupHdr = '';
+    if (it.group && it.group !== lastGroup) {
+      lastGroup = it.group;
+      groupHdr = `<div class="dd-group">${esc(it.group)}</div>`;
+    }
+    const isActive = it.value === active.value;
+    return `
+      ${groupHdr}
+      <button type="button" class="dd-item ${isActive ? 'active' : ''}" data-dd-value="${esc(it.value)}" data-dd-label="${esc(it.label)}">
+        <span class="dd-item-left">
+          <span>${esc(it.label)}</span>
+          ${it.hint ? `<span class="dd-item-hint">${esc(it.hint)}</span>` : ''}
+        </span>
+        <i data-lucide="check" class="dd-check"></i>
+      </button>
+    `;
+  }).join('');
+
+  return `
+    <div class="dd-wrap ${align === 'left' ? 'align-left' : ''}" id="${esc(id)}">
+      <button type="button" class="dd-trigger" aria-haspopup="listbox" aria-expanded="false">
+        ${icon ? `<i data-lucide="${esc(icon)}"></i>` : ''}
+        ${prefix ? `<span class="dd-prefix">${esc(prefix)}</span>` : ''}
+        <span class="dd-current">${esc(active.label)}</span>
+        <i data-lucide="chevron-down" class="dd-chev"></i>
+      </button>
+      <div class="dd-menu" role="listbox">${menuHtml}</div>
+    </div>
+  `;
+}
+
+/**
+ * Bind click & selection behavior for a rendered dropdown.
+ */
+export function wireDropdown(root, id, onChange) {
+  _ensureDropdownGlobalListeners();
+  const wrap = root.querySelector(`#${id}`);
+  if (!wrap) return;
+  const trigger = wrap.querySelector('.dd-trigger');
+  const currentEl = wrap.querySelector('.dd-current');
+
+  trigger?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const wasOpen = wrap.classList.contains('open');
+    document.querySelectorAll('.dd-wrap.open').forEach((w) => w.classList.remove('open'));
+    if (!wasOpen) {
+      wrap.classList.add('open');
+      trigger.setAttribute('aria-expanded', 'true');
+    } else {
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  wrap.querySelectorAll('.dd-item').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const val = btn.dataset.ddValue;
+      const lbl = btn.dataset.ddLabel;
+      wrap.querySelectorAll('.dd-item').forEach((b) => b.classList.toggle('active', b === btn));
+      if (currentEl) currentEl.textContent = lbl;
+      wrap.classList.remove('open');
+      trigger?.setAttribute('aria-expanded', 'false');
+      onChange?.(val, lbl);
+    });
+  });
+}
+
 export function labelBadge(idea) {
   const map = {
     gap: {

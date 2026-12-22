@@ -288,23 +288,34 @@ def channel_detail(channel_id: str):
             "avg_like_rate_pct": round(sum(lr) / len(lr), 2) if lr else None,
         }
 
-    # Top recurring hit topics / phrases on this channel
+    # Top recurring hit topics / phrases on this channel (deduping reversed word pairs)
     ignored = ideas.build_channel_name_tokens(channels)
     pillar_counts: Counter = Counter()
+    pillar_display: dict[tuple[str, ...], str] = {}
     for h in hits:
         if h.get("ai_topic"):
-            pillar_counts[str(h["ai_topic"]).strip()] += 1
+            txt = str(h["ai_topic"]).strip()
+            key = tuple(sorted(txt.lower().split()))
+            pillar_counts[key] += 1
+            pillar_display.setdefault(key, txt)
         else:
-            seen_p = set()
+            seen_keys = set()
             for p in ideas.extract_phrases(h.get("title", ""), ignored):
-                if all(w in ideas.GENERIC_SINGLE_WORDS for w in p.split()):
+                words = p.split()
+                if all(w in ideas.GENERIC_SINGLE_WORDS for w in words):
                     continue
-                if p not in seen_p:
-                    seen_p.add(p)
-                    pillar_counts[p.title()] += 1
-    top_hit_pillars = [{"topic": k, "hits": c} for k, c in pillar_counts.most_common(8) if c >= 2]
+                key = tuple(sorted(words))
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    pillar_counts[key] += 1
+                    pillar_display.setdefault(key, p.title())
+    top_hit_pillars = [
+        {"topic": pillar_display[k], "hits": c}
+        for k, c in pillar_counts.most_common(8)
+        if c >= 2
+    ]
     if not top_hit_pillars:
-        top_hit_pillars = [{"topic": k, "hits": c} for k, c in pillar_counts.most_common(6)]
+        top_hit_pillars = [{"topic": pillar_display[k], "hits": c} for k, c in pillar_counts.most_common(6)]
 
     growth_snapshots = db.load_snapshots().get(channel_id, [])[-30:]
 

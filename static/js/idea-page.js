@@ -4,7 +4,7 @@ import { api } from './api.js';
 import { navigate, state } from './state.js';
 import {
   esc, fmtAgo, fmtNum, labelBadge, proofBadge,
-  refreshIcons, renderError, renderLoading, thumbFallback, toast,
+  refreshIcons, renderDropdown, renderError, renderLoading, thumbFallback, toast, wireDropdown,
 } from './ui.js';
 
 function renderDeepAnalysisHtml(analysis) {
@@ -245,11 +245,22 @@ export async function renderIdeaPage(container, ideaId) {
             <p class="muted" style="margin-top:2px">Mines top viewer comments, compares winning vs. flop thumbnails with Vision, and spots competitor blind spots.</p>
           </div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            ${data.ai_configured ? `
-              <select class="select" id="selDeepModel" style="width:auto;padding:7px 11px;font-size:13px">
-                ${models.map((m) => `<option value="${esc(m.id)}" ${selectedModel === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
-              </select>
-            ` : ''}
+            ${data.ai_configured ? renderDropdown({
+              id: 'ddDeepModel',
+              prefix: 'Model:',
+              icon: 'cpu',
+              value: selectedModel,
+              items: models.map((m) => ({
+                value: m.id,
+                label: m.id === 'gemini-3.5-flash-lite'
+                  ? '3.5 Flash-Lite'
+                  : (m.id === 'gemini-helium' ? 'Gemini Helium' : '3.8 Flash'),
+                hint: m.id === 'gemini-3.5-flash-lite'
+                  ? 'Fastest · High free-tier limit'
+                  : (m.id === 'gemini-helium' ? 'Deep strategy & creative hooks' : 'Balanced multimodal'),
+                group: 'Free-Tier Gemini Models',
+              })),
+            }) : ''}
             <button type="button" class="btn btn-primary" id="btnDeepAnalyze">
               <i data-lucide="sparkles"></i>
               <span>${deepAnalysis ? 'Refresh Teardown' : 'Run Deep Teardown'}</span>
@@ -388,8 +399,8 @@ export async function renderIdeaPage(container, ideaId) {
       });
     }
 
-    container.querySelector('#selDeepModel')?.addEventListener('change', (e) => {
-      selectedModel = e.target.value;
+    wireDropdown(container, 'ddDeepModel', (val) => {
+      selectedModel = val;
     });
 
     container.querySelector('#btnDeepAnalyze')?.addEventListener('click', async (e) => {

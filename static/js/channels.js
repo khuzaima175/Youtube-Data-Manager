@@ -4,8 +4,39 @@ import { api } from './api.js';
 import { navigate, state } from './state.js';
 import {
   closeModal, esc, fmtAgo, fmtDateShort, fmtNum,
-  openModal, refreshIcons, renderError, renderLoading, thumbFallback, toast,
+  openModal, refreshIcons, renderDropdown, renderError, renderLoading, thumbFallback, toast, wireDropdown,
 } from './ui.js';
+
+const CHANNEL_SORT_ITEMS = [
+  { value: 'subs', label: 'Subscribers', group: 'Size & Reach' },
+  { value: 'usual', label: 'Usual views', hint: 'Median of last 30 long videos', group: 'Size & Reach' },
+  { value: 'vps', label: 'Views / Sub %', hint: 'Audience health & activity', group: 'Performance' },
+  { value: 'hit_rate', label: 'Hit rate (%)', hint: '% of long videos clearing 2×', group: 'Performance' },
+  { value: 'velocity', label: 'Best velocity', hint: 'Fastest views/day video', group: 'Performance' },
+  { value: 'uploads', label: 'Uploads / month', group: 'Cadence' },
+  { value: 'recent', label: 'Latest upload', group: 'Cadence' },
+];
+
+const VIDEO_SORT_ITEMS = [
+  { value: 'date', label: 'Upload date', group: 'Overview' },
+  { value: 'views', label: 'Total views', group: 'Overview' },
+  { value: 'velocity', label: 'Velocity (views/day)', hint: 'Lifetime daily pace', group: 'Momentum' },
+  { value: 'velocity_7d', label: '7-day momentum', hint: 'Views gained in last 7 days', group: 'Momentum' },
+  { value: 'multiplier', label: 'Outlier (× usual)', hint: 'Raw multiple over baseline', group: 'Momentum' },
+  { value: 'age_lift', label: 'Age-adjusted pace', hint: 'Fair lift across old & new', group: 'Momentum' },
+  { value: 'likes', label: 'Likes', group: 'Engagement & Format' },
+  { value: 'like_rate', label: 'Like rate (%)', hint: 'Viewer satisfaction ratio', group: 'Engagement & Format' },
+  { value: 'comments', label: 'Comments', group: 'Engagement & Format' },
+  { value: 'duration', label: 'Video length', group: 'Engagement & Format' },
+];
+
+const HITS_SORT_ITEMS = [
+  { value: 'multiplier', label: 'Highest × usual', group: 'Outlier Strength' },
+  { value: 'age_lift', label: 'Best age-adjusted pace', group: 'Outlier Strength' },
+  { value: 'velocity', label: 'Fastest views/day', group: 'Speed & Reach' },
+  { value: 'views', label: 'Most views', group: 'Speed & Reach' },
+  { value: 'date', label: 'Most recent', group: 'Speed & Reach' },
+];
 
 let _viewMode = 'table';
 let _chSortBy = 'subs';
@@ -60,24 +91,18 @@ export async function renderChannels(container, updateChrome) {
           </div>
         </section>
 
-        <div class="row-between" style="margin-bottom:14px;flex-wrap:wrap;gap:10px">
-          <span class="muted">Tick 2 or 3 channels to compare side by side.</span>
-          <div class="row" style="gap:10px;flex-wrap:wrap">
-            <select class="select" id="selChannelSort" style="width:auto;padding:7px 11px;font-size:13px">
-              <option value="subs" ${_chSortBy === 'subs' ? 'selected' : ''}>Sort: Subscribers</option>
-              <option value="usual" ${_chSortBy === 'usual' ? 'selected' : ''}>Sort: Usual views</option>
-              <option value="vps" ${_chSortBy === 'vps' ? 'selected' : ''}>Sort: Views / Sub % (Health)</option>
-              <option value="hit_rate" ${_chSortBy === 'hit_rate' ? 'selected' : ''}>Sort: Hit rate (%)</option>
-              <option value="velocity" ${_chSortBy === 'velocity' ? 'selected' : ''}>Sort: Best velocity</option>
-              <option value="uploads" ${_chSortBy === 'uploads' ? 'selected' : ''}>Sort: Uploads / month</option>
-              <option value="recent" ${_chSortBy === 'recent' ? 'selected' : ''}>Sort: Latest upload</option>
-            </select>
-            <div class="tabs" style="margin-bottom:0">
-              <button type="button" class="tab-btn ${_viewMode === 'table' ? 'active' : ''}" data-ch-view="table">
-                <i data-lucide="list" style="width:14px;height:14px"></i> Table
+        <div class="studio-toolbar">
+          <div class="toolbar-left">
+            <span class="muted" style="font-size:13px">Tick 2–3 channels to compare side by side.</span>
+          </div>
+          <div class="toolbar-right">
+            ${renderDropdown({ id: 'ddChannelSort', prefix: 'Sort:', value: _chSortBy, items: CHANNEL_SORT_ITEMS })}
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${_viewMode === 'table' ? 'active' : ''}" data-ch-view="table">
+                <i data-lucide="list" style="width:13px;height:13px"></i> Table
               </button>
-              <button type="button" class="tab-btn ${_viewMode === 'cards' ? 'active' : ''}" data-ch-view="cards">
-                <i data-lucide="layout-grid" style="width:14px;height:14px"></i> Cards
+              <button type="button" class="seg-btn ${_viewMode === 'cards' ? 'active' : ''}" data-ch-view="cards">
+                <i data-lucide="layout-grid" style="width:13px;height:13px"></i> Cards
               </button>
             </div>
           </div>
@@ -181,8 +206,8 @@ export async function renderChannels(container, updateChrome) {
         `}
       `;
 
-      container.querySelector('#selChannelSort')?.addEventListener('change', (e) => {
-        _chSortBy = e.target.value;
+      wireDropdown(container, 'ddChannelSort', (val) => {
+        _chSortBy = val;
         drawList();
       });
 
@@ -355,12 +380,14 @@ export async function renderChannelPage(container, channelId) {
     const allHits = data.hits || [];
 
     let activeTab = 'videos';
+    let activeChart = 'perf'; // 'perf' | 'growth'
     let typeFilter = 'all';
     let searchText = '';
     let sortBy = 'date';
     let sortDir = 'desc'; // 'desc' | 'asc'
     let visibleLimit = 60;
     let hitsSortBy = 'multiplier';
+    let _activeChartInstance = null;
 
     // Precompute honest channel-wide summary stats across loaded videos
     const longVids = allVideos.filter((v) => !v.is_short);
@@ -456,21 +483,21 @@ export async function renderChannelPage(container, channelId) {
                   ${v.duration ? `<span class="proof-dur-pill">${esc(v.duration)}</span>` : ''}
                 </div>
                 <div class="proof-info">
-                  <div class="proof-title">${esc(v.title)}</div>
+                  <div class="proof-title" title="${esc(v.title)}">${esc(v.title)}</div>
                   <div class="proof-meta">
-                    <strong>${fmtNum(v.view_count)}</strong> views
-                    ${vpd ? ` · <span style="color:var(--text-2)">${esc(vpd)}</span>` : ''}
-                    ${v7 ? ` · <span style="color:#34d399">${esc(v7)}</span>` : ''}
-                    ${likesTxt ? ` · ${esc(likesTxt)}` : ''}
-                    ${cmtsTxt ? ` · ${esc(cmtsTxt)}` : ''}
-                    · ${esc(fmtDateShort(v.date))}
-                    ${v.is_short ? ' · Short' : ''}
-                    ${v.too_new && !v.is_early_breakout ? ' · Too new to judge' : ''}
+                    <span class="meta-chip"><strong style="color:var(--text)">${fmtNum(v.view_count)}</strong> views</span>
+                    ${vpd ? `<span class="meta-chip">${esc(vpd)}</span>` : ''}
+                    ${v7 ? `<span class="meta-chip good">${esc(v7)}</span>` : ''}
+                    ${likesTxt ? `<span class="meta-chip">${esc(likesTxt)}</span>` : ''}
+                    ${cmtsTxt ? `<span>${esc(cmtsTxt)}</span>` : ''}
+                    <span>· ${esc(fmtDateShort(v.date))}</span>
+                    ${v.is_short ? '<span>· Short</span>' : ''}
+                    ${v.too_new && !v.is_early_breakout ? '<span>· Too new</span>' : ''}
                   </div>
                 </div>
-                <div style="text-align:right;flex-shrink:0">
+                <div class="proof-mult-col">
                   <div class="proof-mult" style="color:${v.is_hit ? '#34d399' : 'var(--text-3)'}">${esc(rightTop)}</div>
-                  ${rightSub ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(rightSub)}</div>` : ''}
+                  ${rightSub ? `<div class="muted" style="font-size:11.5px;margin-top:2px;font-family:var(--font-mono)">${esc(rightSub)}</div>` : ''}
                 </div>
               </a>
             `;
@@ -498,32 +525,28 @@ export async function renderChannelPage(container, channelId) {
       let tabBody = '';
       if (activeTab === 'videos') {
         tabBody = `
-          <div class="filter-bar" style="gap:8px">
-            <input class="input" id="chVidSearch" placeholder="Search videos…" value="${esc(searchText)}" style="max-width:240px;padding:8px 12px" />
-            <button type="button" class="chip ${typeFilter === 'all' ? 'active' : ''}" data-vtype="all">All (${allVideos.length})</button>
-            <button type="button" class="chip ${typeFilter === 'long' ? 'active' : ''}" data-vtype="long">Long (${longVids.length})</button>
-            <button type="button" class="chip ${typeFilter === 'short' ? 'active' : ''}" data-vtype="short">Shorts (${allVideos.length - longVids.length})</button>
-            <button type="button" class="chip ${typeFilter === 'hits' ? 'active' : ''}" data-vtype="hits">Hits 2×+ (${allHits.length})</button>
-            <div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap">
-              <select class="select" id="chVidSort" style="width:auto;padding:7px 11px;font-size:13px" aria-label="Sort videos by">
-                <option value="date" ${sortBy === 'date' ? 'selected' : ''}>Sort: Upload date</option>
-                <option value="views" ${sortBy === 'views' ? 'selected' : ''}>Sort: Total views</option>
-                <option value="velocity" ${sortBy === 'velocity' ? 'selected' : ''}>Sort: Velocity (views/day)</option>
-                <option value="velocity_7d" ${sortBy === 'velocity_7d' ? 'selected' : ''}>Sort: 7-day momentum</option>
-                <option value="multiplier" ${sortBy === 'multiplier' ? 'selected' : ''}>Sort: Outlier (× usual)</option>
-                <option value="age_lift" ${sortBy === 'age_lift' ? 'selected' : ''}>Sort: Age-adjusted pace</option>
-                <option value="likes" ${sortBy === 'likes' ? 'selected' : ''}>Sort: Likes</option>
-                <option value="like_rate" ${sortBy === 'like_rate' ? 'selected' : ''}>Sort: Like rate (%)</option>
-                <option value="comments" ${sortBy === 'comments' ? 'selected' : ''}>Sort: Comments</option>
-                <option value="duration" ${sortBy === 'duration' ? 'selected' : ''}>Sort: Video length</option>
-              </select>
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <div class="toolbar-search">
+                <i data-lucide="search"></i>
+                <input class="input" id="chVidSearch" placeholder="Search videos…" value="${esc(searchText)}" />
+              </div>
+              <div class="seg-group" role="tablist" aria-label="Filter video type">
+                <button type="button" class="seg-btn ${typeFilter === 'all' ? 'active' : ''}" data-vtype="all">All <span class="seg-count">${allVideos.length}</span></button>
+                <button type="button" class="seg-btn ${typeFilter === 'long' ? 'active' : ''}" data-vtype="long">Long <span class="seg-count">${longVids.length}</span></button>
+                <button type="button" class="seg-btn ${typeFilter === 'short' ? 'active' : ''}" data-vtype="short">Shorts <span class="seg-count">${allVideos.length - longVids.length}</span></button>
+                <button type="button" class="seg-btn ${typeFilter === 'hits' ? 'active' : ''}" data-vtype="hits">Hits <span class="seg-count">${allHits.length}</span></button>
+              </div>
+            </div>
+            <div class="toolbar-right">
+              ${renderDropdown({ id: 'ddVidSort', prefix: 'Sort:', value: sortBy, items: VIDEO_SORT_ITEMS })}
               <button type="button" class="btn btn-sm" id="chVidDir" title="Flip sort order">
                 <i data-lucide="${sortDir === 'desc' ? 'arrow-down-wide-narrow' : 'arrow-up-narrow-wide'}"></i>
                 <span>${sortDir === 'desc' ? 'High → Low' : 'Low → High'}</span>
               </button>
             </div>
           </div>
-          <div class="row-between" style="margin-bottom:10px">
+          <div class="row-between" style="margin-bottom:10px;padding:0 2px">
             <span class="muted" id="chVidCountSummary" style="font-size:12.5px"></span>
           </div>
           <div id="chVideosListMount"></div>
@@ -537,15 +560,13 @@ export async function renderChannelPage(container, channelId) {
           return (Number(b.multiplier) || 0) - (Number(a.multiplier) || 0);
         });
         tabBody = sortedHits.length ? `
-          <div class="row-between" style="margin-bottom:14px;flex-wrap:wrap;gap:10px">
-            <span class="muted">${sortedHits.length} videos reached 2× or more of usual views (${data.usual_views ? fmtNum(data.usual_views) : '—'})</span>
-            <select class="select" id="chHitsSort" style="width:auto;padding:7px 11px;font-size:13px">
-              <option value="multiplier" ${hitsSortBy === 'multiplier' ? 'selected' : ''}>Sort hits: Highest × usual</option>
-              <option value="age_lift" ${hitsSortBy === 'age_lift' ? 'selected' : ''}>Sort hits: Best age-adjusted pace</option>
-              <option value="velocity" ${hitsSortBy === 'velocity' ? 'selected' : ''}>Sort hits: Fastest views/day</option>
-              <option value="views" ${hitsSortBy === 'views' ? 'selected' : ''}>Sort hits: Most views</option>
-              <option value="date" ${hitsSortBy === 'date' ? 'selected' : ''}>Sort hits: Most recent</option>
-            </select>
+          <div class="studio-toolbar">
+            <div class="toolbar-left">
+              <span class="muted" style="font-size:13px"><strong style="color:var(--text)">${sortedHits.length}</strong> videos cleared 2× usual views (${data.usual_views ? fmtNum(data.usual_views) : '—'})</span>
+            </div>
+            <div class="toolbar-right">
+              ${renderDropdown({ id: 'ddHitsSort', prefix: 'Sort:', value: hitsSortBy, items: HITS_SORT_ITEMS })}
+            </div>
           </div>
           <div class="hits-grid">
             ${sortedHits.map((h) => `
@@ -567,64 +588,71 @@ export async function renderChannelPage(container, channelId) {
       } else {
         const h = data.habits;
         const buckets = data.duration_buckets || [];
+        const maxBucketViews = buckets.length ? Math.max(...buckets.map((b) => Number(b.median_views) || 0), 1) : 1;
         const bestBucket = buckets.slice().sort((a, b) => (b.median_views || 0) - (a.median_views || 0))[0] || null;
         const fmtSplit = data.format_split || {};
         const pillars = data.top_hit_pillars || [];
         const growthSnaps = data.growth_snapshots || [];
-        const days = h ? Object.entries(h.day_counts || {}).sort((a, b) => b[1] - a[1]) : [];
-        const maxDayCount = days.length ? Math.max(...days.map((d) => d[1])) : 1;
+        const hasGrowth = growthSnaps.length >= 2;
+        if (!hasGrowth) activeChart = 'perf';
+
+        const orderedWeekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+        const dayMap = (h && h.day_counts) || {};
+        const maxDayCount = Math.max(...orderedWeekdays.map((d) => Number(dayMap[d]) || 0), 1);
 
         tabBody = `
           <div class="stack" style="gap:16px">
-            <!-- Recent 30 Long Videos Performance Chart -->
+            <!-- Unified Hero Chart Card with Segmented Switcher -->
             <div class="card">
-              <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+              <div class="row-between" style="margin-bottom:12px;flex-wrap:wrap;gap:10px">
                 <div>
-                  <h3 class="section-title">Recent 30 Long Videos vs Usual Baseline</h3>
-                  <p class="muted" style="font-size:12.5px">Green bars = 2×+ breakout hits · Dashed line = usual median (${data.usual_views ? fmtNum(data.usual_views) : '—'})</p>
+                  <h3 class="section-title" id="chChartTitle">
+                    ${activeChart === 'growth' ? 'Subscriber Growth History' : 'Recent 30 Long Videos vs Usual Baseline'}
+                  </h3>
+                  <p class="muted" id="chChartSub" style="font-size:12.5px">
+                    ${activeChart === 'growth'
+                      ? `${growthSnaps.length} daily snapshots tracked`
+                      : `Green bars = 2×+ breakout hits · Dashed line = usual median (${data.usual_views ? fmtNum(data.usual_views) : '—'})`}
+                  </p>
                 </div>
+                ${hasGrowth ? `
+                  <div class="seg-group">
+                    <button type="button" class="seg-btn ${activeChart === 'perf' ? 'active' : ''}" data-chart-mode="perf">Performance (30)</button>
+                    <button type="button" class="seg-btn ${activeChart === 'growth' ? 'active' : ''}" data-chart-mode="growth">Sub Growth (${growthSnaps.length})</button>
+                  </div>
+                ` : ''}
               </div>
-              <div class="chart-wrap" style="height:240px">
-                <canvas id="chPerfChart"></canvas>
+              <div class="chart-wrap" style="height:230px">
+                <canvas id="chUnifiedChart"></canvas>
               </div>
             </div>
 
-            ${growthSnaps.length >= 2 ? `
-              <div class="card">
-                <div class="row-between" style="margin-bottom:8px">
-                  <div>
-                    <h3 class="section-title">Subscriber Growth History</h3>
-                    <p class="muted" style="font-size:12.5px">${growthSnaps.length} daily snapshots tracked</p>
-                  </div>
-                </div>
-                <div class="chart-wrap" style="height:200px">
-                  <canvas id="chGrowthChart"></canvas>
-                </div>
-              </div>
-            ` : ''}
-
+            <!-- Compact 2-Column Insights Bento -->
             <div class="deep-grid">
-              <!-- Duration Sweet-Spot Table -->
               <div class="card stack" style="gap:12px">
                 <div>
                   <h3 class="section-title">Video Length Sweet-Spot</h3>
-                  <p class="muted" style="font-size:12.5px">Which video lengths get the highest median views & hit rate on this channel</p>
+                  <p class="muted" style="font-size:12.5px">Median views &amp; hit rate by video duration</p>
                 </div>
                 ${buckets.length ? `
                   <div class="stack" style="gap:8px">
                     ${buckets.map((b) => {
                       const isBest = bestBucket && b.key === bestBucket.key;
+                      const pct = Math.max(8, Math.round(((Number(b.median_views) || 0) / maxBucketViews) * 100));
                       return `
-                        <div class="row-between" style="padding:10px 12px;border-radius:var(--radius);background:#0b0b0e;border:1px solid ${isBest ? 'rgba(16,185,129,0.4)' : 'var(--border)'}">
-                          <div>
-                            <strong style="color:var(--text)">${esc(b.label)}</strong>
-                            ${isBest ? '<span class="badge badge-gap" style="margin-left:6px;padding:2px 7px;font-size:11px">Sweet spot</span>' : ''}
-                            <div class="muted" style="font-size:12px">${b.count} video${b.count === 1 ? '' : 's'} · ${b.hits} hit${b.hits === 1 ? '' : 's'} (${b.hit_rate_pct}%)</div>
+                        <div style="padding:10px 12px;border-radius:var(--radius);background:#0b0b0f;border:1px solid ${isBest ? 'rgba(16,185,129,0.38)' : 'var(--border)'}">
+                          <div class="row-between">
+                            <div>
+                              <strong style="color:var(--text);font-size:13.5px">${esc(b.label)}</strong>
+                              ${isBest ? '<span class="badge badge-gap" style="margin-left:6px;padding:2px 7px;font-size:10.5px">Sweet spot</span>' : ''}
+                              <div class="muted" style="font-size:11.5px;margin-top:2px">${b.count} vids · ${b.hits} hits (${b.hit_rate_pct}%)</div>
+                            </div>
+                            <div style="text-align:right">
+                              <div style="font-weight:700;color:${isBest ? '#34d399' : 'var(--text)'}" class="tabular">${fmtNum(b.median_views)}</div>
+                              <div class="muted" style="font-size:11px">median</div>
+                            </div>
                           </div>
-                          <div style="text-align:right">
-                            <div style="font-weight:700;color:${isBest ? '#34d399' : 'var(--text)'}" class="tabular">${fmtNum(b.median_views)}</div>
-                            <div class="muted" style="font-size:11.5px">median views</div>
-                          </div>
+                          <div class="bucket-bar-track"><div class="bucket-bar-fill ${isBest ? 'best' : ''}" style="width:${pct}%"></div></div>
                         </div>
                       `;
                     }).join('')}
@@ -632,19 +660,18 @@ export async function renderChannelPage(container, channelId) {
                 ` : '<p class="muted">Not enough long videos with durations yet.</p>'}
               </div>
 
-              <!-- Long vs Shorts + Top Hit Pillars -->
-              <div class="card stack" style="gap:14px">
+              <div class="card stack" style="gap:16px">
                 <div>
-                  <h3 class="section-title">Long Videos vs Shorts</h3>
+                  <h3 class="section-title">Format Split</h3>
                   <div class="deep-grid" style="margin-top:10px">
                     <div class="deep-panel">
                       <div class="deep-label">Long Videos</div>
-                      <div style="font-size:20px;font-weight:700" class="tabular">${fmtNum(fmtSplit.long?.median_views || 0)}</div>
+                      <div style="font-size:21px;font-weight:700" class="tabular">${fmtNum(fmtSplit.long?.median_views || 0)}</div>
                       <div class="muted" style="font-size:12px">median · ${fmtSplit.long?.count || 0} vids${fmtSplit.long?.avg_like_rate_pct ? ` · ${fmtSplit.long.avg_like_rate_pct}% likes` : ''}</div>
                     </div>
                     <div class="deep-panel">
                       <div class="deep-label">Shorts</div>
-                      <div style="font-size:20px;font-weight:700" class="tabular">${fmtNum(fmtSplit.short?.median_views || 0)}</div>
+                      <div style="font-size:21px;font-weight:700" class="tabular">${fmtNum(fmtSplit.short?.median_views || 0)}</div>
                       <div class="muted" style="font-size:12px">median · ${fmtSplit.short?.count || 0} vids${fmtSplit.short?.avg_like_rate_pct ? ` · ${fmtSplit.short.avg_like_rate_pct}% likes` : ''}</div>
                     </div>
                   </div>
@@ -652,12 +679,15 @@ export async function renderChannelPage(container, channelId) {
 
                 ${pillars.length ? `
                   <div>
-                    <h3 class="section-title" style="margin-bottom:6px">Top Hit Pillars (Click to Filter Videos)</h3>
+                    <div class="row-between" style="margin-bottom:8px">
+                      <h3 class="section-title">Top Hit Pillars</h3>
+                      <span class="muted" style="font-size:11.5px">Click to filter videos</span>
+                    </div>
                     <div class="demand-chips">
                       ${pillars.map((p) => `
-                        <button type="button" class="chip" data-filter-pillar="${esc(p.topic)}" style="padding:5px 11px;font-size:12.5px">
+                        <button type="button" class="chip" data-filter-pillar="${esc(p.topic)}" style="padding:5px 11px;font-size:12px">
                           <span>${esc(p.topic)}</span>
-                          <span class="muted">(${p.hits})</span>
+                          <span class="muted">${p.hits}</span>
                         </button>
                       `).join('')}
                     </div>
@@ -666,34 +696,40 @@ export async function renderChannelPage(container, channelId) {
               </div>
             </div>
 
+            <!-- Compact Upload Cadence & 7-Day Vertical Mini-Bars -->
             ${h ? `
-              <div class="stat-strip" style="margin-bottom:0">
-                <div class="stat-item">
-                  <div class="stat-label">Uploads per month</div>
-                  <div class="stat-value">${h.uploads_per_month ?? '—'}</div>
-                </div>
-                <div class="stat-item">
-                  <div class="stat-label">Best upload day (median)</div>
-                  <div class="stat-value">${h.best_day ? esc(h.best_day) : 'Not enough data'}</div>
-                </div>
-                <div class="stat-item">
-                  <div class="stat-label">Videos analyzed</div>
-                  <div class="stat-value">${h.sample_count}</div>
-                </div>
-              </div>
-              <div class="card stack">
-                <h3 class="section-title">When they usually post</h3>
-                ${days.map(([day, count]) => `
-                  <div class="row-between" style="padding:7px 0;border-bottom:1px solid var(--border);gap:14px">
-                    <span style="min-width:95px">${esc(day)}</span>
-                    <div style="flex:1;height:7px;background:rgba(255,255,255,0.06);border-radius:99px;overflow:hidden">
-                      <div style="width:${Math.round((count / maxDayCount) * 100)}%;height:100%;background:var(--accent);border-radius:99px"></div>
-                    </div>
-                    <span class="muted tabular" style="min-width:72px;text-align:right">${count} video${count === 1 ? '' : 's'}</span>
+              <div class="card stack" style="gap:14px">
+                <div class="row-between" style="flex-wrap:wrap;gap:10px">
+                  <div>
+                    <h3 class="section-title">Upload Schedule</h3>
+                    <p class="muted" style="font-size:12.5px">Red = most frequent day · Green = highest median views day</p>
                   </div>
-                `).join('')}
+                  <div class="row" style="gap:8px;flex-wrap:wrap">
+                    <span class="meta-chip"><strong style="color:var(--text)">${h.uploads_per_month ?? '—'}</strong> /month</span>
+                    ${h.best_day ? `<span class="meta-chip good">Best views: ${esc(h.best_day)}</span>` : ''}
+                    <span class="meta-chip">${h.sample_count} analyzed</span>
+                  </div>
+                </div>
+                <div class="weekday-grid">
+                  ${orderedWeekdays.map((day) => {
+                    const count = Number(dayMap[day]) || 0;
+                    const pct = count > 0 ? Math.max(10, Math.round((count / maxDayCount) * 100)) : 0;
+                    const isTop = count > 0 && count === maxDayCount;
+                    const isBest = h.best_day === day;
+                    const cls = isBest ? 'best' : (isTop ? 'top' : '');
+                    return `
+                      <div class="weekday-col" title="${esc(day)}: ${count} videos">
+                        <span class="weekday-count">${count}</span>
+                        <div class="weekday-track">
+                          <div class="weekday-fill ${cls}" style="height:${pct}%"></div>
+                        </div>
+                        <span class="weekday-name">${day.slice(0, 3)}</span>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
               </div>
-            ` : `<div class="card"><p class="muted">Upload day habits appear after 20+ videos are loaded (${data.loaded_videos} loaded).</p></div>`}
+            ` : `<div class="card"><p class="muted">Upload schedule appears after 20+ videos are loaded (${data.loaded_videos} loaded).</p></div>`}
           </div>
         `;
       }
@@ -784,8 +820,8 @@ export async function renderChannelPage(container, channelId) {
           renderVideoListInto(listMount, summaryEl);
         });
 
-        container.querySelector('#chVidSort')?.addEventListener('change', (e) => {
-          sortBy = e.target.value;
+        wireDropdown(container, 'ddVidSort', (val) => {
+          sortBy = val;
           visibleLimit = 60;
           renderVideoListInto(listMount, summaryEl);
         });
@@ -800,8 +836,8 @@ export async function renderChannelPage(container, channelId) {
       }
 
       if (activeTab === 'hits') {
-        container.querySelector('#chHitsSort')?.addEventListener('change', (e) => {
-          hitsSortBy = e.target.value;
+        wireDropdown(container, 'ddHitsSort', (val) => {
+          hitsSortBy = val;
           draw();
         });
       }
@@ -816,12 +852,45 @@ export async function renderChannelPage(container, channelId) {
           });
         });
 
-        // Render Chart.js Performance Timeline & Growth History
-        if (window.Chart) {
-          const perfCanvas = container.querySelector('#chPerfChart');
-          const recent30 = longVids.slice(0, 30).reverse();
-          if (perfCanvas && recent30.length) {
-            new window.Chart(perfCanvas.getContext('2d'), {
+        function mountUnifiedChart() {
+          if (!window.Chart) return;
+          const canvas = container.querySelector('#chUnifiedChart');
+          if (!canvas) return;
+          if (_activeChartInstance) {
+            _activeChartInstance.destroy();
+            _activeChartInstance = null;
+          }
+          if (activeChart === 'growth') {
+            const gSnaps = data.growth_snapshots || [];
+            if (gSnaps.length < 2) return;
+            _activeChartInstance = new window.Chart(canvas.getContext('2d'), {
+              type: 'line',
+              data: {
+                labels: gSnaps.map((s) => fmtDateShort(s.date)),
+                datasets: [{
+                  label: 'Subscribers',
+                  data: gSnaps.map((s) => Number(s.subscribers) || 0),
+                  borderColor: '#ff3b30',
+                  backgroundColor: 'rgba(255, 59, 48, 0.14)',
+                  fill: true,
+                  tension: 0.28,
+                  borderWidth: 2,
+                }],
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                  x: { grid: { display: false }, ticks: { color: '#71717a' } },
+                  y: { grid: { color: 'rgba(255,255,255,0.06)' }, ticks: { color: '#71717a', callback: (v) => fmtNum(v) } },
+                },
+              },
+            });
+          } else {
+            const recent30 = longVids.slice(0, 30).reverse();
+            if (!recent30.length) return;
+            _activeChartInstance = new window.Chart(canvas.getContext('2d'), {
               type: 'bar',
               data: {
                 labels: recent30.map((v) => fmtDateShort(v.date)),
@@ -830,7 +899,7 @@ export async function renderChannelPage(container, channelId) {
                     type: 'bar',
                     label: 'Views',
                     data: recent30.map((v) => Number(v.view_count) || 0),
-                    backgroundColor: recent30.map((v) => v.is_hit ? 'rgba(16, 185, 129, 0.82)' : 'rgba(255, 255, 255, 0.22)'),
+                    backgroundColor: recent30.map((v) => v.is_hit ? 'rgba(16, 185, 129, 0.84)' : 'rgba(255, 255, 255, 0.20)'),
                     borderRadius: 5,
                   },
                   ...(data.usual_views ? [{
@@ -866,36 +935,25 @@ export async function renderChannelPage(container, channelId) {
               },
             });
           }
-
-          const growthCanvas = container.querySelector('#chGrowthChart');
-          const gSnaps = data.growth_snapshots || [];
-          if (growthCanvas && gSnaps.length >= 2) {
-            new window.Chart(growthCanvas.getContext('2d'), {
-              type: 'line',
-              data: {
-                labels: gSnaps.map((s) => fmtDateShort(s.date)),
-                datasets: [{
-                  label: 'Subscribers',
-                  data: gSnaps.map((s) => Number(s.subscribers) || 0),
-                  borderColor: '#ff3b30',
-                  backgroundColor: 'rgba(255, 59, 48, 0.12)',
-                  fill: true,
-                  tension: 0.25,
-                  borderWidth: 2,
-                }],
-              },
-              options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                  x: { grid: { display: false }, ticks: { color: '#71717a' } },
-                  y: { grid: { color: 'rgba(255,255,255,0.06)' }, ticks: { color: '#71717a', callback: (v) => fmtNum(v) } },
-                },
-              },
-            });
-          }
         }
+
+        container.querySelectorAll('[data-chart-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            activeChart = btn.dataset.chartMode;
+            container.querySelectorAll('[data-chart-mode]').forEach((b) => b.classList.toggle('active', b.dataset.chartMode === activeChart));
+            const titleEl = container.querySelector('#chChartTitle');
+            const subEl = container.querySelector('#chChartSub');
+            if (titleEl) titleEl.textContent = activeChart === 'growth' ? 'Subscriber Growth History' : 'Recent 30 Long Videos vs Usual Baseline';
+            if (subEl) {
+              subEl.textContent = activeChart === 'growth'
+                ? `${(data.growth_snapshots || []).length} daily snapshots tracked`
+                : `Green bars = 2×+ breakout hits · Dashed line = usual median (${data.usual_views ? fmtNum(data.usual_views) : '—'})`;
+            }
+            mountUnifiedChart();
+          });
+        });
+
+        mountUnifiedChart();
       }
 
       container.querySelector('#btnRefreshCh')?.addEventListener('click', async (e) => {
