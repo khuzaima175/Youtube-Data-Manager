@@ -464,6 +464,30 @@
   background: var(--surface-2);
 }
 
+.proof-thumb-wrap {
+  position: relative;
+  width: 116px;
+  flex-shrink: 0;
+}
+
+.proof-thumb-wrap .proof-thumb {
+  width: 100%;
+  display: block;
+}
+
+.proof-dur-pill {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(8, 8, 10, 0.88);
+  color: #f4f4f5;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
 .proof-thumb {
   width: 116px;
   aspect-ratio: 16 / 9;
@@ -1011,7 +1035,7 @@
 @media (max-width: 640px) {
   .ideas-grid, .hits-grid, .channels-card-grid { grid-template-columns: 1fr; }
   .proof-row { flex-wrap: wrap; }
-  .proof-thumb { width: 88px; }
+  .proof-thumb-wrap, .proof-thumb { width: 88px; }
   .bars-grid { gap: 4px; }
   .bar-date { display: none; }
 }

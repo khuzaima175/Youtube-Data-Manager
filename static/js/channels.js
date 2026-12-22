@@ -309,51 +309,204 @@ export async function renderChannelPage(container, channelId) {
   try {
     const data = await api.channelDetail(channelId);
     const ch = data.channel;
+    const allVideos = data.videos || [];
+    const allHits = data.hits || [];
+
     let activeTab = 'videos';
     let typeFilter = 'all';
     let searchText = '';
+    let sortBy = 'date';
+    let sortDir = 'desc'; // 'desc' | 'asc'
+    let visibleLimit = 60;
+    let hitsSortBy = 'multiplier';
 
-    function draw() {
-      const filteredVideos = (data.videos || []).filter((v) => {
+    // Precompute honest channel-wide summary stats across loaded videos
+    const longVids = allVideos.filter((v) => !v.is_short);
+    const eligibleLong = longVids.filter((v) => !v.too_new || v.is_early_breakout);
+    const hitRatePct = eligibleLong.length ? Math.round((allHits.length / eligibleLong.length) * 100) : 0;
+    const avgLoadedViews = allVideos.length
+      ? Math.round(allVideos.reduce((s, v) => s + (Number(v.view_count) || 0), 0) / allVideos.length)
+      : 0;
+    const likeSamples = allVideos.filter((v) => Number(v.like_rate_pct) > 0);
+    const avgLikeRate = likeSamples.length
+      ? (likeSamples.reduce((s, v) => s + Number(v.like_rate_pct), 0) / likeSamples.length).toFixed(2)
+      : null;
+    const durSamples = longVids.filter((v) => Number(v.duration_secs) >= 60);
+    const avgDurSecs = durSamples.length
+      ? Math.round(durSamples.reduce((s, v) => s + Number(v.duration_secs), 0) / durSamples.length)
+      : 0;
+    const avgDurLabel = avgDurSecs >= 3600
+      ? `${Math.floor(avgDurSecs / 3600)}h ${Math.round((avgDurSecs % 3600) / 60)}m`
+      : (avgDurSecs >= 60 ? `${Math.round(avgDurSecs / 60)}m` : '');
+    const bestVelocityVid = allVideos.slice().sort(
+      (a, b) => (Number(b.velocity_per_day ?? b.views_per_day) || 0) - (Number(a.velocity_per_day ?? a.views_per_day) || 0)
+    )[0] || null;
+    const topViewsVid = allVideos.slice().sort(
+      (a, b) => (Number(b.view_count) || 0) - (Number(a.view_count) || 0)
+    )[0] || null;
+
+    function sortMetricValue(v, key) {
+      switch (key) {
+        case 'views': return Number(v.view_count) || 0;
+        case 'velocity': return Number(v.views_per_day) || 0;
+        case 'velocity_7d': return Number(v.views_gained_7d ?? v.velocity_per_day ?? v.views_per_day) || 0;
+        case 'multiplier': return v.multiplier != null ? Number(v.multiplier) : -1;
+        case 'age_lift': return v.age_adjusted_multiplier != null ? Number(v.age_adjusted_multiplier) : (v.multiplier != null ? Number(v.multiplier) : -1);
+        case 'likes': return Number(v.like_count) || 0;
+        case 'like_rate': return Number(v.like_rate_pct) || 0;
+        case 'comments': return Number(v.comment_count) || 0;
+        case 'duration': return Number(v.duration_secs) || 0;
+        case 'date':
+        default:
+          return String(v.published_at || v.date || '');
+      }
+    }
+
+    function getFilteredSortedVideos() {
+      const q = searchText.trim().toLowerCase();
+      const filtered = allVideos.filter((v) => {
         if (typeFilter === 'long' && v.is_short) return false;
         if (typeFilter === 'short' && !v.is_short) return false;
-        if (searchText && !v.title.toLowerCase().includes(searchText.toLowerCase())) return false;
+        if (typeFilter === 'hits' && !v.is_hit) return false;
+        if (q && !(v.title || '').toLowerCase().includes(q)) return false;
         return true;
       });
+      const mul = sortDir === 'asc' ? 1 : -1;
+      filtered.sort((a, b) => {
+        const va = sortMetricValue(a, sortBy);
+        const vb = sortMetricValue(b, sortBy);
+        if (typeof va === 'string' || typeof vb === 'string') {
+          return String(va).localeCompare(String(vb)) * mul;
+        }
+        if (va === vb) return (Number(b.view_count) || 0) - (Number(a.view_count) || 0);
+        return (va - vb) * mul;
+      });
+      return filtered;
+    }
 
-      let tabBody = '';
-      if (activeTab === 'videos') {
-        tabBody = `
-          <div class="filter-bar">
-            <input class="input" id="chVidSearch" placeholder="Search videos…" value="${esc(searchText)}" style="max-width:260px;padding:8px 12px" />
-            <button type="button" class="chip ${typeFilter === 'all' ? 'active' : ''}" data-vtype="all">All</button>
-            <button type="button" class="chip ${typeFilter === 'long' ? 'active' : ''}" data-vtype="long">Long videos</button>
-            <button type="button" class="chip ${typeFilter === 'short' ? 'active' : ''}" data-vtype="short">Shorts</button>
-          </div>
-          <div class="proof-list">
-            ${filteredVideos.slice(0, 60).map((v) => `
+    function renderVideoListInto(mountEl, summaryEl) {
+      const filtered = getFilteredSortedVideos();
+      const shown = filtered.slice(0, visibleLimit);
+      if (summaryEl) {
+        summaryEl.textContent = `Showing ${shown.length} of ${filtered.length} video${filtered.length === 1 ? '' : 's'}`;
+      }
+      if (!mountEl) return;
+
+      mountEl.innerHTML = shown.length ? `
+        <div class="proof-list">
+          ${shown.map((v) => {
+            const vpd = v.views_per_day != null ? `${fmtNum(v.views_per_day)}/day` : '';
+            const v7 = v.views_gained_7d ? `+${fmtNum(v.views_gained_7d)} / 7d` : '';
+            const likesTxt = Number(v.like_count) > 0
+              ? `${fmtNum(v.like_count)} likes${Number(v.like_rate_pct) > 0 ? ` (${v.like_rate_pct}%)` : ''}`
+              : '';
+            const cmtsTxt = Number(v.comment_count) > 0 ? `${fmtNum(v.comment_count)} comments` : '';
+            const rightTop = v.is_early_breakout
+              ? `${v.multiplier.toFixed(1)}× breakout`
+              : (v.too_new ? 'Too new' : (v.multiplier != null ? `${v.multiplier.toFixed(1)}× usual` : (v.is_short ? 'Short' : '—')));
+            const rightSub = (!v.too_new && v.age_adjusted_multiplier != null && v.multiplier != null && Math.abs(v.age_adjusted_multiplier - v.multiplier) >= 0.3)
+              ? `${v.age_adjusted_multiplier.toFixed(1)}× pace`
+              : (vpd || '');
+            return `
               <a class="proof-row" href="${esc(v.url)}" target="_blank" rel="noopener">
-                <img class="proof-thumb" src="${esc(v.thumb || thumbFallback(v.id))}" alt="" loading="lazy" />
+                <div class="proof-thumb-wrap">
+                  <img class="proof-thumb" src="${esc(v.thumb || thumbFallback(v.id))}" alt="" loading="lazy" />
+                  ${v.duration ? `<span class="proof-dur-pill">${esc(v.duration)}</span>` : ''}
+                </div>
                 <div class="proof-info">
                   <div class="proof-title">${esc(v.title)}</div>
                   <div class="proof-meta">
-                    ${fmtNum(v.view_count)} views · ${esc(fmtDateShort(v.date))}
+                    <strong>${fmtNum(v.view_count)}</strong> views
+                    ${vpd ? ` · <span style="color:var(--text-2)">${esc(vpd)}</span>` : ''}
+                    ${v7 ? ` · <span style="color:#34d399">${esc(v7)}</span>` : ''}
+                    ${likesTxt ? ` · ${esc(likesTxt)}` : ''}
+                    ${cmtsTxt ? ` · ${esc(cmtsTxt)}` : ''}
+                    · ${esc(fmtDateShort(v.date))}
                     ${v.is_short ? ' · Short' : ''}
-                    ${v.too_new ? ' · Too new to judge' : ''}
+                    ${v.too_new && !v.is_early_breakout ? ' · Too new to judge' : ''}
                   </div>
                 </div>
-                <div class="proof-mult" style="color:${v.is_hit ? '#34d399' : 'var(--text-3)'}">
-                  ${v.too_new ? 'Too new' : (v.multiplier != null ? `${v.multiplier.toFixed(1)}× usual` : '')}
+                <div style="text-align:right;flex-shrink:0">
+                  <div class="proof-mult" style="color:${v.is_hit ? '#34d399' : 'var(--text-3)'}">${esc(rightTop)}</div>
+                  ${rightSub ? `<div class="muted" style="font-size:11.5px;margin-top:2px">${esc(rightSub)}</div>` : ''}
                 </div>
               </a>
-            `).join('') || '<div class="card"><p class="muted">No videos match.</p></div>'}
+            `;
+          }).join('')}
+        </div>
+        ${filtered.length > shown.length ? `
+          <div class="row" style="justify-content:center;gap:10px;margin-top:16px">
+            <button type="button" class="btn" id="btnLoadMoreVids">Show 60 more (${filtered.length - shown.length} left)</button>
+            <button type="button" class="btn btn-text" id="btnShowAllVids">Show all ${filtered.length}</button>
           </div>
+        ` : ''}
+      ` : '<div class="card"><p class="muted">No videos match these filters.</p></div>';
+
+      mountEl.querySelector('#btnLoadMoreVids')?.addEventListener('click', () => {
+        visibleLimit += 60;
+        renderVideoListInto(mountEl, summaryEl);
+      });
+      mountEl.querySelector('#btnShowAllVids')?.addEventListener('click', () => {
+        visibleLimit = filtered.length;
+        renderVideoListInto(mountEl, summaryEl);
+      });
+    }
+
+    function draw() {
+      let tabBody = '';
+      if (activeTab === 'videos') {
+        tabBody = `
+          <div class="filter-bar" style="gap:8px">
+            <input class="input" id="chVidSearch" placeholder="Search videos…" value="${esc(searchText)}" style="max-width:240px;padding:8px 12px" />
+            <button type="button" class="chip ${typeFilter === 'all' ? 'active' : ''}" data-vtype="all">All (${allVideos.length})</button>
+            <button type="button" class="chip ${typeFilter === 'long' ? 'active' : ''}" data-vtype="long">Long (${longVids.length})</button>
+            <button type="button" class="chip ${typeFilter === 'short' ? 'active' : ''}" data-vtype="short">Shorts (${allVideos.length - longVids.length})</button>
+            <button type="button" class="chip ${typeFilter === 'hits' ? 'active' : ''}" data-vtype="hits">Hits 2×+ (${allHits.length})</button>
+            <div class="row" style="margin-left:auto;gap:8px;flex-wrap:wrap">
+              <select class="select" id="chVidSort" style="width:auto;padding:7px 11px;font-size:13px" aria-label="Sort videos by">
+                <option value="date" ${sortBy === 'date' ? 'selected' : ''}>Sort: Upload date</option>
+                <option value="views" ${sortBy === 'views' ? 'selected' : ''}>Sort: Total views</option>
+                <option value="velocity" ${sortBy === 'velocity' ? 'selected' : ''}>Sort: Velocity (views/day)</option>
+                <option value="velocity_7d" ${sortBy === 'velocity_7d' ? 'selected' : ''}>Sort: 7-day momentum</option>
+                <option value="multiplier" ${sortBy === 'multiplier' ? 'selected' : ''}>Sort: Outlier (× usual)</option>
+                <option value="age_lift" ${sortBy === 'age_lift' ? 'selected' : ''}>Sort: Age-adjusted pace</option>
+                <option value="likes" ${sortBy === 'likes' ? 'selected' : ''}>Sort: Likes</option>
+                <option value="like_rate" ${sortBy === 'like_rate' ? 'selected' : ''}>Sort: Like rate (%)</option>
+                <option value="comments" ${sortBy === 'comments' ? 'selected' : ''}>Sort: Comments</option>
+                <option value="duration" ${sortBy === 'duration' ? 'selected' : ''}>Sort: Video length</option>
+              </select>
+              <button type="button" class="btn btn-sm" id="chVidDir" title="Flip sort order">
+                <i data-lucide="${sortDir === 'desc' ? 'arrow-down-wide-narrow' : 'arrow-up-narrow-wide'}"></i>
+                <span>${sortDir === 'desc' ? 'High → Low' : 'Low → High'}</span>
+              </button>
+            </div>
+          </div>
+          <div class="row-between" style="margin-bottom:10px">
+            <span class="muted" id="chVidCountSummary" style="font-size:12.5px"></span>
+          </div>
+          <div id="chVideosListMount"></div>
         `;
       } else if (activeTab === 'hits') {
-        const hits = data.hits || [];
-        tabBody = hits.length ? `
+        const sortedHits = allHits.slice().sort((a, b) => {
+          if (hitsSortBy === 'views') return (Number(b.view_count) || 0) - (Number(a.view_count) || 0);
+          if (hitsSortBy === 'velocity') return (Number(b.views_per_day) || 0) - (Number(a.views_per_day) || 0);
+          if (hitsSortBy === 'age_lift') return (Number(b.age_adjusted_multiplier || b.multiplier) || 0) - (Number(a.age_adjusted_multiplier || a.multiplier) || 0);
+          if (hitsSortBy === 'date') return String(b.published_at || b.date || '').localeCompare(String(a.published_at || a.date || ''));
+          return (Number(b.multiplier) || 0) - (Number(a.multiplier) || 0);
+        });
+        tabBody = sortedHits.length ? `
+          <div class="row-between" style="margin-bottom:14px;flex-wrap:wrap;gap:10px">
+            <span class="muted">${sortedHits.length} videos reached 2× or more of usual views (${data.usual_views ? fmtNum(data.usual_views) : '—'})</span>
+            <select class="select" id="chHitsSort" style="width:auto;padding:7px 11px;font-size:13px">
+              <option value="multiplier" ${hitsSortBy === 'multiplier' ? 'selected' : ''}>Sort hits: Highest × usual</option>
+              <option value="age_lift" ${hitsSortBy === 'age_lift' ? 'selected' : ''}>Sort hits: Best age-adjusted pace</option>
+              <option value="velocity" ${hitsSortBy === 'velocity' ? 'selected' : ''}>Sort hits: Fastest views/day</option>
+              <option value="views" ${hitsSortBy === 'views' ? 'selected' : ''}>Sort hits: Most views</option>
+              <option value="date" ${hitsSortBy === 'date' ? 'selected' : ''}>Sort hits: Most recent</option>
+            </select>
+          </div>
           <div class="hits-grid">
-            ${hits.map((h) => `
+            ${sortedHits.map((h) => `
               <a class="hit-card" href="${esc(h.url)}" target="_blank" rel="noopener">
                 <div class="hit-thumb-wrap">
                   <img src="${esc(h.thumb || thumbFallback(h.id))}" alt="${esc(h.title)}" loading="lazy" />
@@ -361,7 +514,9 @@ export async function renderChannelPage(container, channelId) {
                 </div>
                 <div class="hit-card-body">
                   <div class="hit-card-title">${esc(h.title)}</div>
-                  <div class="hit-card-meta">${fmtNum(h.view_count)} views (usual ${fmtNum(data.usual_views)}) · ${esc(fmtDateShort(h.date))}</div>
+                  <div class="hit-card-meta">
+                    ${fmtNum(h.view_count)} views${h.views_per_day ? ` · ${fmtNum(h.views_per_day)}/day` : ''} · ${esc(fmtDateShort(h.date))}
+                  </div>
                 </div>
               </a>
             `).join('')}
@@ -425,9 +580,33 @@ export async function renderChannelPage(container, channelId) {
           </div>
         </section>
 
+        <!-- Channel Analytics Strip (Views, Hit Rate, Best Velocity, Engagement) -->
+        <div class="intel-strip" style="margin-top:0;padding-top:0;border-top:0;margin-bottom:18px">
+          <div class="intel-kpi">
+            <div class="intel-kpi-label">Channel Views</div>
+            <div class="intel-kpi-val">${fmtNum(ch.total_views_raw || 0)}</div>
+            <div class="intel-kpi-sub">Avg ${fmtNum(avgLoadedViews)} / loaded video</div>
+          </div>
+          <div class="intel-kpi">
+            <div class="intel-kpi-label">Hit Rate (2× Usual)</div>
+            <div class="intel-kpi-val">${hitRatePct}% <span class="muted" style="font-size:12px;font-weight:500">(${allHits.length}/${eligibleLong.length})</span></div>
+            <div class="intel-kpi-sub">Top video: ${topViewsVid ? fmtNum(topViewsVid.view_count) : '—'} views</div>
+          </div>
+          <div class="intel-kpi">
+            <div class="intel-kpi-label">Fastest Velocity</div>
+            <div class="intel-kpi-val">${bestVelocityVid && bestVelocityVid.views_per_day ? `${fmtNum(bestVelocityVid.views_per_day)}/day` : '—'}</div>
+            <div class="intel-kpi-sub">${bestVelocityVid ? esc(bestVelocityVid.title.slice(0, 32)) + (bestVelocityVid.title.length > 32 ? '…' : '') : 'No videos yet'}</div>
+          </div>
+          <div class="intel-kpi">
+            <div class="intel-kpi-label">Engagement & Length</div>
+            <div class="intel-kpi-val">${avgLikeRate ? `${avgLikeRate}%` : '—'} <span class="muted" style="font-size:12px;font-weight:500">likes</span></div>
+            <div class="intel-kpi-sub">${avgDurLabel ? `Avg long video: ${avgDurLabel}` : `${longVids.length} long · ${allVideos.length - longVids.length} shorts`}</div>
+          </div>
+        </div>
+
         <div class="tabs">
-          <button type="button" class="tab-btn ${activeTab === 'videos' ? 'active' : ''}" data-tab="videos">Videos</button>
-          <button type="button" class="tab-btn ${activeTab === 'hits' ? 'active' : ''}" data-tab="hits">Their hits (${(data.hits || []).length})</button>
+          <button type="button" class="tab-btn ${activeTab === 'videos' ? 'active' : ''}" data-tab="videos">All Videos (${allVideos.length})</button>
+          <button type="button" class="tab-btn ${activeTab === 'hits' ? 'active' : ''}" data-tab="hits">Their hits (${allHits.length})</button>
           <button type="button" class="tab-btn ${activeTab === 'habits' ? 'active' : ''}" data-tab="habits">Upload habits</button>
         </div>
 
@@ -441,17 +620,50 @@ export async function renderChannelPage(container, channelId) {
           draw();
         });
       });
-      container.querySelectorAll('[data-vtype]').forEach((b) => {
-        b.addEventListener('click', () => {
-          typeFilter = b.dataset.vtype;
+
+      if (activeTab === 'videos') {
+        const listMount = container.querySelector('#chVideosListMount');
+        const summaryEl = container.querySelector('#chVidCountSummary');
+        renderVideoListInto(listMount, summaryEl);
+
+        container.querySelectorAll('[data-vtype]').forEach((b) => {
+          b.addEventListener('click', () => {
+            typeFilter = b.dataset.vtype;
+            visibleLimit = 60;
+            container.querySelectorAll('[data-vtype]').forEach((c) => c.classList.toggle('active', c.dataset.vtype === typeFilter));
+            renderVideoListInto(listMount, summaryEl);
+          });
+        });
+
+        const vs = container.querySelector('#chVidSearch');
+        vs?.addEventListener('input', () => {
+          searchText = vs.value;
+          visibleLimit = 60;
+          renderVideoListInto(listMount, summaryEl);
+        });
+
+        container.querySelector('#chVidSort')?.addEventListener('change', (e) => {
+          sortBy = e.target.value;
+          visibleLimit = 60;
+          renderVideoListInto(listMount, summaryEl);
+        });
+
+        container.querySelector('#chVidDir')?.addEventListener('click', (e) => {
+          sortDir = sortDir === 'desc' ? 'asc' : 'desc';
+          const btn = e.currentTarget;
+          btn.innerHTML = `<i data-lucide="${sortDir === 'desc' ? 'arrow-down-wide-narrow' : 'arrow-up-narrow-wide'}"></i><span>${sortDir === 'desc' ? 'High → Low' : 'Low → High'}</span>`;
+          refreshIcons();
+          renderVideoListInto(listMount, summaryEl);
+        });
+      }
+
+      if (activeTab === 'hits') {
+        container.querySelector('#chHitsSort')?.addEventListener('change', (e) => {
+          hitsSortBy = e.target.value;
           draw();
         });
-      });
-      const vs = container.querySelector('#chVidSearch');
-      vs?.addEventListener('input', () => {
-        searchText = vs.value;
-        draw();
-      });
+      }
+
       container.querySelector('#btnRefreshCh')?.addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true;

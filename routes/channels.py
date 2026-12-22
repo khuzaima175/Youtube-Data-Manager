@@ -195,7 +195,10 @@ def channel_detail(channel_id: str):
 
     vids = shared.get_channel_videos_cached(channel_id)
     usual, sample_n = ideas.compute_usual_views(vids)
-    annotated = ideas.annotate_videos_with_baseline(vids, usual, ch.get("name", ""))
+    snapshots = db.load_video_snapshots(days=35)
+    annotated = ideas.annotate_videos_with_baseline(
+        vids, usual, ch.get("name", ""), video_snapshots=snapshots
+    )
     hits = sorted(
         [v for v in annotated if v.get("is_hit")],
         key=lambda v: float(v.get("multiplier") or 0),
