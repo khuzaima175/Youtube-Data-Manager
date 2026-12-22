@@ -373,10 +373,11 @@ def ensure_hit_video_tags(hit_videos: list[dict[str, Any]], max_to_tag: int = 60
                 + (f" | desc={desc_snip}" if desc_snip else "")
             )
         prompt = (
-            "Analyze these high-performing YouTube hit videos and extract structured topic metadata for each.\n"
+            "Analyze these high-performing YouTube hit videos and extract SPECIFIC video-idea metadata for each.\n"
             "Rules:\n"
-            "- ai_topic: Clean canonical 2 to 4 word subject name (NO creator/channel names, NO 'for beginners', NO 'tutorial'). "
-            "Use the SAME exact canonical phrase for videos about the same underlying subject.\n"
+            "- ai_topic: Clean SPECIFIC 2 to 4 word video concept (NEVER a bare software/tool name like 'SolidWorks', 'AutoCAD', 'SolidWorks Modeling', 'Fusion 360', or 'Blender' alone!). "
+            "Include the concrete feature, object, or workflow (e.g. 'SolidWorks Sheet Metal', 'AutoCAD Laptop Guide', 'Google Earth in AutoCAD', 'SolidWorks Spring Modeling', 'Revit MEP Basics'). "
+            "NO creator/channel names, NO 'for beginners', NO 'tutorial'. Use the SAME exact phrase for videos about the same specific sub-topic.\n"
             "- ai_angle: Pick ONE exact label from: "
             "[\"Beginner guide\", \"Common mistakes\", \"This vs that\", \"Challenge\", \"Deep dive\", "
             "\"Myth-busting\", \"Time/cost breakdown\", \"Project build\", \"Part 2\"]\n"

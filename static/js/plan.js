@@ -2,7 +2,7 @@
 
 import { api } from './api.js';
 import { navigate, state } from './state.js';
-import { closeModal, esc, fmtDateShort, fmtNum, openModal, refreshIcons, renderError, renderLoading, toast } from './ui.js';
+import { closeModal, esc, fmtDateShort, fmtNum, labelBadge, openModal, refreshIcons, renderError, renderLoading, toast } from './ui.js';
 
 const COLUMNS = [
   { key: 'ideas', label: 'Ideas', dot: '#a78bfa' },
@@ -16,6 +16,7 @@ export async function renderPlan(container, updateChrome) {
     const data = await api.plan();
     const items = data.items || [];
     const recentUploads = data.recent_uploads || [];
+    const suggestedIdeas = data.suggested_ideas || [];
 
     if (updateChrome) updateChrome({ planCount: items.length });
 
@@ -94,6 +95,36 @@ export async function renderPlan(container, updateChrome) {
           `;
         }).join('')}
       </div>
+
+      ${suggestedIdeas.length && items.length < 4 ? `
+        <section class="section" style="margin-top:24px">
+          <div class="section-header" style="margin-bottom:12px">
+            <div>
+              <h2 class="section-title">Ready to Plan · Top Picks From Your Ideas</h2>
+              <p class="section-note">One click adds a proven idea straight into your Ideas column.</p>
+            </div>
+            <button type="button" class="btn btn-text btn-sm" id="btnPlanBrowseIdeas">Browse all ideas →</button>
+          </div>
+          <div class="ideas-grid">
+            ${suggestedIdeas.map((s) => `
+              <div class="card stack" style="gap:10px;justify-content:space-between">
+                <div class="stack" style="gap:8px">
+                  <div class="row" style="gap:6px;flex-wrap:wrap">${labelBadge(s)}</div>
+                  <div style="font-size:15.5px;font-weight:700;color:var(--text);line-height:1.3">${esc(s.name)}</div>
+                  <p class="muted" style="font-size:12.5px;line-height:1.45">${esc(s.reason)}</p>
+                </div>
+                <div class="row-between" style="padding-top:10px;border-top:1px solid var(--border)">
+                  <button type="button" class="btn btn-text btn-sm" data-view-sug-idea="${esc(s.id)}">See proof</button>
+                  <button type="button" class="btn btn-sm" data-add-sug-id="${esc(s.id)}" data-add-sug-name="${esc(s.name)}" data-add-sug-title="${esc(s.suggested_title || s.name)}">
+                    <i data-lucide="plus"></i>
+                    <span>Add to Plan</span>
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </section>
+      ` : ''}
     `;
 
     container.querySelector('#quickAddPlanForm')?.addEventListener('submit', async (e) => {
@@ -108,6 +139,30 @@ export async function renderPlan(container, updateChrome) {
       } catch (err) {
         toast(err.message);
       }
+    });
+
+    container.querySelector('#btnPlanBrowseIdeas')?.addEventListener('click', () => navigate('ideas'));
+    container.querySelectorAll('[data-view-sug-idea]').forEach((btn) => {
+      btn.addEventListener('click', () => navigate('idea', { id: btn.dataset.viewSugIdea }));
+    });
+    container.querySelectorAll('[data-add-sug-id]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          await api.createPlanItem({
+            idea_id: btn.dataset.addSugId,
+            idea_name: btn.dataset.addSugName,
+            title: btn.dataset.addSugTitle,
+            stage: 'ideas',
+            format: 'tutorial',
+          });
+          toast(`Added "${btn.dataset.addSugName}" to My Plan.`);
+          renderPlan(container, updateChrome);
+        } catch (err) {
+          toast(err.message);
+          btn.disabled = false;
+        }
+      });
     });
 
     container.querySelector('#btnNewPlanItem')?.addEventListener('click', () => {

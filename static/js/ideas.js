@@ -52,15 +52,15 @@ export async function renderIdeas(container) {
       <div class="guide-strip">
         <div class="guide-item">
           <span class="badge badge-gap"><i data-lucide="target"></i>Gap</span>
-          <span>2+ other channels got a hit on this, and you haven't made it yet.</span>
+          <span>2+ other channels (or 3+ competitor hits) proved it, and you have 0 videos on it.</span>
         </div>
         <div class="guide-item">
           <span class="badge badge-popular"><i data-lucide="repeat"></i>Always popular</span>
-          <span>Hits across 3+ other channels over the last 6 months.</span>
+          <span>Evergreen hits across 3+ channels or spanning 6+ months.</span>
         </div>
         <div class="guide-item">
           <span class="badge badge-rising"><i data-lucide="trending-up"></i>Trending up</span>
-          <span>More hits in the last 30 days than the 60 days before.</span>
+          <span>Accelerating hit pace in the last 30–90 days or live velocity spike.</span>
         </div>
       </div>
 
@@ -68,12 +68,16 @@ export async function renderIdeas(container) {
       <div class="studio-toolbar">
         <div class="toolbar-left">
           <div class="seg-group" role="tablist" aria-label="Filter ideas">
-            ${FILTERS.map((fl) => `
-              <button type="button" class="seg-btn ${f.label === fl.key ? 'active' : ''}" data-filter-label="${fl.key}">
-                <i data-lucide="${fl.icon}" style="width:13px;height:13px"></i>
-                <span>${fl.label}</span>
-              </button>
-            `).join('')}
+            ${FILTERS.map((fl) => {
+              const cnt = fl.key === 'all' ? (data.counts?.total ?? '') : (data.counts?.[fl.key] ?? '');
+              return `
+                <button type="button" class="seg-btn ${f.label === fl.key ? 'active' : ''}" data-filter-label="${fl.key}">
+                  <i data-lucide="${fl.icon}" style="width:13px;height:13px"></i>
+                  <span>${fl.label}</span>
+                  ${cnt !== '' ? `<span class="seg-count">${cnt}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
         <div class="toolbar-right">

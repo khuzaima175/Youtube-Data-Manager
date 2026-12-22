@@ -62,9 +62,59 @@ def list_plan():
         }
         for v in my_videos[:10]
     ]
+
+    # Include top 3 non-saved ideas as quick-pick starter suggestions so My Plan is immediately actionable
+    existing_idea_ids = {str(it.get("idea_id") or "") for it in items if it.get("idea_id")}
+    suggested_ideas = []
+    try:
+        ideas_payload = shared.get_ideas_payload()
+        candidates = [
+            i for i in (ideas_payload.get("ideas") or [])
+            if not i.get("dismissed")
+            and i.get("proof_strength") != "weak"
+            and i.get("id") not in existing_idea_ids
+        ]
+        # Pick up to 3 diverse top ideas (preferring Gap, Rising/Popular, and Do it again)
+        used = set()
+        for wanted in ("gap", "rising", "popular", "repeat"):
+            pick = next((i for i in candidates if (i.get("label") == wanted or wanted in (i.get("labels") or [])) and i["id"] not in used), None)
+            if pick:
+                suggested_ideas.append({
+                    "id": pick["id"],
+                    "name": pick["name"],
+                    "label": pick.get("label"),
+                    "labels": pick.get("labels") or [],
+                    "label_text": pick.get("label_text") or "Worth checking",
+                    "reason": pick.get("reason") or "",
+                    "win_rate_pct": pick.get("win_rate_pct"),
+                    "suggested_title": (pick.get("title_ideas") or [pick["name"]])[0],
+                })
+                used.add(pick["id"])
+            if len(suggested_ideas) >= 3:
+                break
+        if len(suggested_ideas) < 3:
+            for i in candidates:
+                if i["id"] not in used:
+                    suggested_ideas.append({
+                        "id": i["id"],
+                        "name": i["name"],
+                        "label": i.get("label"),
+                        "labels": i.get("labels") or [],
+                        "label_text": i.get("label_text") or "Worth checking",
+                        "reason": i.get("reason") or "",
+                        "win_rate_pct": i.get("win_rate_pct"),
+                        "suggested_title": (i.get("title_ideas") or [i["name"]])[0],
+                    })
+                    used.add(i["id"])
+                if len(suggested_ideas) >= 3:
+                    break
+    except Exception:
+        pass
+
     return jsonify({
         "items": [_enrich_plan_item(it, my_by_id, my_usual) for it in items],
         "recent_uploads": recent_uploads,
+        "suggested_ideas": suggested_ideas,
         "my_usual_views": my_usual,
         "storage": storage,
     })

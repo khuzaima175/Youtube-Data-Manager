@@ -129,7 +129,7 @@ def list_ideas():
 @bp.route("/api/ideas/enrich", methods=["POST"])
 def enrich_ideas():
     """Run Gemini Embedding 2 + 3.5 Flash-Lite hit tagging on demand and rebuild ideas."""
-    res = shared.enrich_videos_with_ai(max_embed=160, max_tag=60)
+    res = shared.enrich_videos_with_ai(max_embed=260, max_tag=80)
     payload = shared.get_ideas_payload(force=True)
     return jsonify({
         "success": True,

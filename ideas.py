@@ -46,9 +46,23 @@ AGE_DECAY_ALPHA = 0.40
 BASELINE_WINDOW = 30
 FULL_CATALOG_THRESHOLD = 40  # minimum loaded videos (or total channel count) to trust "not_found"
 
-SEMANTIC_CLUSTER_THRESHOLD = 0.72
-SEMANTIC_ATTEMPT_THRESHOLD = 0.67
-SEMANTIC_COVERAGE_THRESHOLD = 0.70
+# Mean-centered cosine similarity thresholds (anisotropy-removed for same-niche channels!)
+# Raw cosine between two random videos in the same niche is ~0.75; after subtracting the
+# niche mean vector, unrelated videos center around ~0.0-0.2 and true sub-topic matches sit at 0.44+.
+SEMANTIC_CLUSTER_THRESHOLD = 0.46
+SEMANTIC_ATTEMPT_THRESHOLD = 0.44
+SEMANTIC_COVERAGE_THRESHOLD = 0.50
+# Raw cosine fallback thresholds when fewer than 8 total embeddings exist (e.g. tiny synthetic datasets)
+RAW_SEMANTIC_CLUSTER_THRESHOLD = 0.72
+RAW_SEMANTIC_ATTEMPT_THRESHOLD = 0.67
+RAW_SEMANTIC_COVERAGE_THRESHOLD = 0.70
+
+# Ultra-broad software/niche-only labels that should NOT collapse distinct video ideas
+BROAD_TOPIC_MODIFIERS = {
+    "modeling", "modelling", "design", "tutorial", "tutorials", "training", "course",
+    "basics", "basic", "beginner", "beginners", "cad", "3d", "2d", "practice", "exercise",
+    "guide", "tips", "tricks", "drawing", "drawings", "skills", "software", "pro",
+}
 
 STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "been", "best", "but", "by", "can",
@@ -168,6 +182,45 @@ def _mean_vector(vecs: list[list[float]]) -> list[float] | None:
     if norm > 1e-12:
         centroid = [x / norm for x in centroid]
     return centroid
+
+
+def _center_and_normalize(vec: list[float] | None, mean_vec: list[float] | None) -> list[float] | None:
+    if not vec:
+        return None
+    if not mean_vec or len(vec) != len(mean_vec):
+        norm = _vec_norm(vec)
+        return [x / norm for x in vec] if norm > 1e-12 else vec
+    centered = [a - b for a, b in zip(vec, mean_vec)]
+    norm = _vec_norm(centered)
+    if norm <= 1e-12:
+        return None
+    return [x / norm for x in centered]
+
+
+def _compute_niche_mean_vector(all_videos: list[dict[str, Any]]) -> list[float] | None:
+    """
+    Compute the domain/niche average embedding across all embedded videos (>= 8).
+    Subtracting this shared niche vector removes anisotropy so cosine similarity
+    separates SPECIFIC video sub-topics instead of lumping an entire niche together.
+    """
+    vecs = [v["embedding"] for v in all_videos if v.get("embedding")]
+    if len(vecs) < 8:
+        return None
+    dim = len(vecs[0])
+    aligned = [v for v in vecs if len(v) == dim]
+    if len(aligned) < 8:
+        return None
+    n = float(len(aligned))
+    return [sum(v[i] for v in aligned) / n for i in range(dim)]
+
+
+def _is_too_broad_topic(topic: str) -> bool:
+    """Detect lazy umbrella labels like 'SolidWorks', 'AutoCAD', 'SolidWorks Modeling', or 'SolidWorks CAD Design'."""
+    toks = _tokenize_raw(topic)
+    if not toks or len(toks) == 1:
+        return True
+    non_generic = [t for t in toks if t not in BROAD_TOPIC_MODIFIERS and t not in STOPWORDS]
+    return len(non_generic) <= 1
 
 
 # ── Text & Phrase Extraction ─────────────────────────────────────────────────
@@ -514,6 +567,7 @@ def _coverage_check(
     my_channel: dict[str, Any] | None,
     my_videos: list[dict[str, Any]],
     cluster_centroid: list[float] | None = None,
+    coverage_threshold: float = SEMANTIC_COVERAGE_THRESHOLD,
 ) -> dict[str, Any]:
     if not my_channel:
         return {"status": "unknown", "count": 0, "total_checked": 0, "matches": [], "match_mode": "lexical"}
@@ -527,18 +581,22 @@ def _coverage_check(
 
     used_semantic = False
     matches = []
+    phrase_is_specific = not _is_too_broad_topic(phrase)
     for v in my_videos:
-        searchable = _video_searchable_text(v)
-        t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
-        t_tokens = set(t_text.split())
-        lex_hit = _title_has_phrase(t_tokens, t_text, phrase)
+        lex_hit = False
+        if phrase_is_specific:
+            searchable = _video_searchable_text(v)
+            t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
+            t_tokens = set(t_text.split())
+            lex_hit = _title_has_phrase(t_tokens, t_text, phrase)
 
         sem_sim = 0.0
-        if cluster_centroid and v.get("embedding"):
+        v_vec = v.get("_cvec") or v.get("embedding")
+        if cluster_centroid and v_vec:
             used_semantic = True
-            sem_sim = cosine_similarity(cluster_centroid, v["embedding"])
+            sem_sim = cosine_similarity(cluster_centroid, v_vec)
 
-        if lex_hit or sem_sim >= SEMANTIC_COVERAGE_THRESHOLD:
+        if lex_hit or sem_sim >= coverage_threshold:
             matches.append({
                 "id": v.get("id", ""),
                 "title": v.get("title", ""),
@@ -547,8 +605,8 @@ def _coverage_check(
                 "date": v.get("date", ""),
                 "views": int(v.get("view_count") or v.get("views_raw") or 0),
                 "is_short": bool(v.get("is_short")),
-                "similarity_pct": int(round(sem_sim * 100)) if sem_sim > 0 else None,
-                "matched_by": "semantic" if (sem_sim >= SEMANTIC_COVERAGE_THRESHOLD and not lex_hit) else "keyword",
+                "similarity_pct": int(round(max(0.0, sem_sim) * 100)) if sem_sim > 0 else None,
+                "matched_by": "semantic" if (sem_sim >= coverage_threshold and not lex_hit) else "keyword",
             })
 
     matches.sort(key=lambda x: ((x.get("similarity_pct") or 0), x["views"]), reverse=True)
@@ -598,16 +656,16 @@ def _strength_priority(strength: str) -> int:
 # ── Dual-Mode Hit Clustering (Semantic Vectors + Upgraded Lexical) ───────────
 
 def _pick_cluster_phrase(hits_list: list[dict[str, Any]], ignored_tokens: set[str]) -> tuple[str, str | None]:
-    """Choose the cleanest canonical phrase (preferring Gemini ai_topic, else best shared title phrase)."""
-    ai_topics = [str(h.get("ai_topic") or "").strip() for h in hits_list if h.get("ai_topic")]
-    if ai_topics:
-        # Majority vote weighted by age_adjusted_multiplier
+    """Choose the cleanest SPECIFIC canonical phrase (ignoring lazy software-only labels)."""
+    specific_ai = [
+        h for h in hits_list
+        if h.get("ai_topic") and not _is_too_broad_topic(str(h["ai_topic"]))
+    ]
+    if specific_ai:
         weights: dict[str, float] = defaultdict(float)
         display_map: dict[str, str] = {}
-        for h in hits_list:
-            t = str(h.get("ai_topic") or "").strip()
-            if not t:
-                continue
+        for h in specific_ai:
+            t = str(h["ai_topic"]).strip()
             k = t.lower()
             weights[k] += float(h.get("age_adjusted_multiplier") or h.get("multiplier") or 1.0)
             display_map.setdefault(k, t)
@@ -616,18 +674,16 @@ def _pick_cluster_phrase(hits_list: list[dict[str, Any]], ignored_tokens: set[st
         clean_phrase = re.sub(r"\s+", " ", clean_phrase)
         return clean_phrase or best_k, display_map[best_k]
 
-    # Lexical fallback: most shared 2-3 word phrase across cluster titles
     phrase_counts: Counter[str] = Counter()
     for h in hits_list:
         for p in set(extract_phrases(h.get("title", ""), ignored_tokens)):
-            if all(w in GENERIC_SINGLE_WORDS for w in p.split()):
+            if all(w in GENERIC_SINGLE_WORDS for w in p.split()) or _is_too_broad_topic(p):
                 continue
             phrase_counts[p] += 1
     if phrase_counts:
         best_p = sorted(phrase_counts.items(), key=lambda kv: (-kv[1], -len(kv[0].split()), kv[0]))[0][0]
         return best_p, None
 
-    # Last resort: top 2-3 clean tokens from highest-performing title
     top_title = hits_list[0].get("title", "")
     toks = clean_tokens(top_title, ignored_tokens)
     phrase = " ".join(toks[:3]) if toks else re.sub(r"[^a-z0-9\s]+", " ", top_title.lower()).strip()[:40]
@@ -637,18 +693,17 @@ def _pick_cluster_phrase(hits_list: list[dict[str, Any]], ignored_tokens: set[st
 def _build_semantic_clusters(
     other_hits: list[dict[str, Any]],
     ignored_tokens: set[str],
+    cluster_threshold: float = SEMANTIC_CLUSTER_THRESHOLD,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """
-    Cluster hits that carry 768-dim Gemini Embedding 2 vectors via greedy centroid
-    clustering (fast, deterministic, order-invariant by sorting strongest hits first).
-    Returns (semantic_clusters, leftover_unembedded_hits).
+    Cluster hits that carry 768-dim Gemini Embedding 2 vectors via mean-centered
+    cosine similarity (removing shared niche cone so specific sub-topics stay sharp).
     """
-    embedded_hits = [h for h in other_hits if h.get("embedding")]
-    leftover = [h for h in other_hits if not h.get("embedding")]
+    embedded_hits = [h for h in other_hits if h.get("_cvec") or h.get("embedding")]
+    leftover = [h for h in other_hits if not (h.get("_cvec") or h.get("embedding"))]
     if len(embedded_hits) < 2:
         return [], other_hits
 
-    # Process strongest hits first so cluster centroids anchor on real winners
     embedded_hits.sort(
         key=lambda h: (float(h.get("age_adjusted_multiplier") or h.get("multiplier") or 0), int(h.get("view_count") or 0)),
         reverse=True,
@@ -656,29 +711,30 @@ def _build_semantic_clusters(
 
     clusters: list[dict[str, Any]] = []
     for h in embedded_hits:
-        vec = h["embedding"]
+        vec = h.get("_cvec") or h["embedding"]
+        h_ai = str(h.get("ai_topic") or "").strip()
+        h_ai_specific = h_ai.lower() if (h_ai and not _is_too_broad_topic(h_ai)) else None
+
         best_idx = -1
         best_sim = 0.0
         for idx, cl in enumerate(clusters):
             sim = cosine_similarity(vec, cl["centroid"])
-            # Also boost slightly if Gemini assigned the exact same canonical ai_topic
-            if h.get("ai_topic") and cl.get("ai_topic_key") and str(h["ai_topic"]).lower() == cl["ai_topic_key"]:
-                sim = max(sim, SEMANTIC_CLUSTER_THRESHOLD + 0.05)
-            if sim >= SEMANTIC_CLUSTER_THRESHOLD and sim > best_sim:
+            if h_ai_specific and cl.get("ai_topic_key") and h_ai_specific == cl["ai_topic_key"]:
+                sim = max(sim, cluster_threshold + 0.05)
+            if sim >= cluster_threshold and sim > best_sim:
                 best_sim = sim
                 best_idx = idx
         if best_idx >= 0:
             cl = clusters[best_idx]
             cl["hits"].append(h)
-            cl["centroid"] = _mean_vector([x["embedding"] for x in cl["hits"]]) or cl["centroid"]
+            cl["centroid"] = _mean_vector([x.get("_cvec") or x["embedding"] for x in cl["hits"]]) or cl["centroid"]
         else:
             clusters.append({
                 "hits": [h],
                 "centroid": vec,
-                "ai_topic_key": str(h.get("ai_topic") or "").lower() or None,
+                "ai_topic_key": h_ai_specific,
             })
 
-    # Convert to unified cluster format
     out: list[dict[str, Any]] = []
     for cl in clusters:
         hits_list = cl["hits"]
@@ -758,6 +814,7 @@ def _measure_topic_attempts_and_flops(
     centroid: list[float] | None,
     hit_ids: set[str],
     all_other_long_videos: list[dict[str, Any]],
+    attempt_threshold: float = SEMANTIC_ATTEMPT_THRESHOLD,
 ) -> tuple[int, list[dict[str, Any]]]:
     """
     Scan ALL eligible competitor long videos (hits + misses) to compute true
@@ -765,16 +822,18 @@ def _measure_topic_attempts_and_flops(
     """
     matched_non_hits: list[dict[str, Any]] = []
     attempt_ids = set(hit_ids)
+    phrase_is_specific = not _is_too_broad_topic(phrase)
 
     for v in all_other_long_videos:
         vid = str(v.get("id") or "")
         if not vid or vid in attempt_ids:
             continue
         is_match = False
-        if centroid and v.get("embedding"):
-            if cosine_similarity(centroid, v["embedding"]) >= SEMANTIC_ATTEMPT_THRESHOLD:
+        v_vec = v.get("_cvec") or v.get("embedding")
+        if centroid and v_vec:
+            if cosine_similarity(centroid, v_vec) >= attempt_threshold:
                 is_match = True
-        if not is_match:
+        if not is_match and phrase_is_specific:
             searchable = _video_searchable_text(v)
             t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
             t_tokens = set(t_text.split())
@@ -862,6 +921,21 @@ def build_ideas_payload(
     my_videos = annotated_by_ch.get(my_id, []) if my_id else []
     my_usual = usual_by_ch.get(my_id) if my_id else None
 
+    # Compute niche mean embedding across all embedded videos to remove domain anisotropy
+    all_annotated = [v for vs in annotated_by_ch.values() for v in vs]
+    niche_mean = _compute_niche_mean_vector(all_annotated)
+    if niche_mean is not None:
+        cluster_thresh = SEMANTIC_CLUSTER_THRESHOLD
+        attempt_thresh = SEMANTIC_ATTEMPT_THRESHOLD
+        coverage_thresh = SEMANTIC_COVERAGE_THRESHOLD
+        for v in all_annotated:
+            if v.get("embedding"):
+                v["_cvec"] = _center_and_normalize(v["embedding"], niche_mean)
+    else:
+        cluster_thresh = RAW_SEMANTIC_CLUSTER_THRESHOLD
+        attempt_thresh = RAW_SEMANTIC_ATTEMPT_THRESHOLD
+        coverage_thresh = RAW_SEMANTIC_COVERAGE_THRESHOLD
+
     # 1. Gather hits & eligible long videos from OTHER channels only
     other_hits: list[dict[str, Any]] = []
     other_eligible_long: list[dict[str, Any]] = []
@@ -872,13 +946,14 @@ def build_ideas_payload(
             if v.get("is_hit"):
                 other_hits.append(v)
 
-    # 2. Cluster hits: semantic first (when embeddings exist), lexical for remaining
-    sem_clusters, leftover_hits = _build_semantic_clusters(other_hits, ignored_tokens)
+    # 2. Cluster hits: semantic first (mean-centered when embeddings exist), lexical for remaining
+    sem_clusters, leftover_hits = _build_semantic_clusters(other_hits, ignored_tokens, cluster_threshold=cluster_thresh)
     lex_clusters = _build_lexical_clusters(leftover_hits, ignored_tokens)
     all_clusters = sem_clusters + lex_clusters
     engine_mode = "semantic" if sem_clusters else "lexical"
 
     ideas: list[dict[str, Any]] = []
+    seen_idea_ids: set[str] = set()
     for cl in all_clusters:
         phrase = cl["phrase"]
         hits_list = cl["hits"]
@@ -894,11 +969,19 @@ def build_ideas_payload(
         hit_n = len(hits_sorted)
         ch_n = len(ch_ids)
         strength = _proof_strength(hit_n, ch_n)
-        coverage = _coverage_check(phrase, my_channel, my_videos, cluster_centroid=centroid)
+        coverage = _coverage_check(
+            phrase,
+            my_channel,
+            my_videos,
+            cluster_centroid=centroid,
+            coverage_threshold=coverage_thresh,
+        )
 
         # True attempts & Bayesian win rate (kills survivorship bias)
         hit_ids = {str(h["id"]) for h in hits_sorted}
-        attempt_n, non_hits = _measure_topic_attempts_and_flops(phrase, centroid, hit_ids, other_eligible_long)
+        attempt_n, non_hits = _measure_topic_attempts_and_flops(
+            phrase, centroid, hit_ids, other_eligible_long, attempt_threshold=attempt_thresh
+        )
         win_rate_pct = int(round((hit_n / max(1, attempt_n)) * 100))
         smoothed_win_rate = round((hit_n + 1.0) / (attempt_n + 4.0), 3)
         if attempt_n < 3:
@@ -910,32 +993,44 @@ def build_ideas_payload(
         else:
             sat_label = "Crowded"
 
-        # Honest recent vs previous pace (normalized 30-day rate vs prior 60-day rate / 2)
+        # Honest recent vs previous pace (supports both 30d spikes and 90d momentum for tutorial channels)
         hits_last_30 = sum(1 for h in hits_sorted if h.get("age_days") is not None and h["age_days"] <= 30)
         hits_prev_60 = sum(1 for h in hits_sorted if h.get("age_days") is not None and 30 < h["age_days"] <= 90)
+        hits_last_90 = sum(1 for h in hits_sorted if h.get("age_days") is not None and h["age_days"] <= 90)
+        hits_prev_90 = sum(1 for h in hits_sorted if h.get("age_days") is not None and 90 < h["age_days"] <= 180)
         hits_last_180_channels = {
             h["channel_id"] for h in hits_sorted if h.get("age_days") is not None and h["age_days"] <= 180
         }
+        hit_ages = [float(h["age_days"]) for h in hits_sorted if h.get("age_days") is not None]
+        hit_span_days = (max(hit_ages) - min(hit_ages)) if len(hit_ages) >= 2 else 0.0
         has_velocity_spike = any(h.get("has_velocity_spike") or h.get("is_early_breakout") for h in hits_sorted)
         max_vel_7d = max((int(h.get("views_gained_7d") or 0) for h in hits_sorted), default=0)
 
-        # Earned multi-labels (can stack e.g. Gap + Rising!)
+        # Earned multi-labels (strict, never fallbacks — and can stack e.g. Gap + Rising!)
         earned_labels: list[str] = []
-        if ch_n >= 2 and coverage["status"] == "not_found":
+        # Gap: 2+ competitor channels OR 3+ proven hits on a competitor channel, AND 0 videos on your channel
+        if (ch_n >= 2 or hit_n >= 3) and coverage["status"] == "not_found":
             earned_labels.append("gap")
-        if (hits_last_30 > 0 and hits_last_30 > (hits_prev_60 / 2.0)) or has_velocity_spike:
+        # Rising: active hit in last 30d matching/beating prior pace, velocity spike, OR strong 90d momentum
+        if (
+            (hits_last_30 > 0 and hits_last_30 >= (hits_prev_60 / 2.0))
+            or has_velocity_spike
+            or (hits_last_90 >= 2 and hits_last_90 > hits_prev_90)
+            or (hits_last_90 >= 3 and hits_last_90 >= hits_prev_90 * 0.75)
+        ):
             earned_labels.append("rising")
-        if len(hits_last_180_channels) >= 3:
+        # Always popular (Evergreen): 3+ channels in 180d OR 3+ hits spanning > 180 days (proven evergreen longevity)
+        if len(hits_last_180_channels) >= 3 or (hit_n >= 3 and hit_span_days >= 180):
             earned_labels.append("popular")
 
         # Primary label preserves exact compatibility with existing filter pills & priority
         label: str | None = None
         if "gap" in earned_labels:
             label = "gap"
-        elif "popular" in earned_labels:
-            label = "popular"
         elif "rising" in earned_labels:
             label = "rising"
+        elif "popular" in earned_labels:
+            label = "popular"
 
         mults = [float(h.get("multiplier") or 0) for h in hits_sorted if h.get("multiplier")]
         age_mults = [float(h.get("age_adjusted_multiplier") or h.get("multiplier") or 0) for h in hits_sorted if h.get("multiplier")]
@@ -971,6 +1066,9 @@ def build_ideas_payload(
             reason += " Not found in your videos."
 
         idea_id = _idea_id("idea", phrase)
+        if idea_id in seen_idea_ids:
+            idea_id = _idea_id("idea", f"{phrase}:{hits_sorted[0]['id']}")
+        seen_idea_ids.add(idea_id)
         proof_videos = [
             {
                 "id": h["id"],
