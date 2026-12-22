@@ -43,6 +43,14 @@ export async function renderPlan(container, updateChrome) {
         </div>
       ` : ''}
 
+      <form class="card row" id="quickAddPlanForm" style="margin-bottom:18px;padding:12px 14px;flex-wrap:nowrap">
+        <input class="input" id="quickAddPlanInput" style="flex:1;min-width:0" placeholder="Quick-add a video idea straight into Ideas… (press Enter)" />
+        <button type="submit" class="btn">
+          <i data-lucide="plus"></i>
+          <span>Quick add</span>
+        </button>
+      </form>
+
       <div class="plan-board">
         ${COLUMNS.map((col) => {
           const colItems = items.filter((it) => it.stage === col.key);
@@ -87,6 +95,20 @@ export async function renderPlan(container, updateChrome) {
         }).join('')}
       </div>
     `;
+
+    container.querySelector('#quickAddPlanForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = container.querySelector('#quickAddPlanInput');
+      const title = (input?.value || '').trim();
+      if (!title) return;
+      try {
+        await api.createPlanItem({ title, idea_name: title, stage: 'ideas', format: 'tutorial' });
+        toast('Added to My Plan.');
+        renderPlan(container, updateChrome);
+      } catch (err) {
+        toast(err.message);
+      }
+    });
 
     container.querySelector('#btnNewPlanItem')?.addEventListener('click', () => {
       state.draftVideo = { ideaId: null, ideaName: '', title: '', titleIdeas: [], proofVideos: [], videoStyle: 'Beginner guide' };

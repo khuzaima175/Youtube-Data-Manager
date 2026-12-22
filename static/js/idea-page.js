@@ -194,6 +194,10 @@ export async function renderIdeaPage(container, ideaId) {
           </div>
           <div class="row">
             <button type="button" class="btn btn-text" id="btnDismissIdea">Not interested</button>
+            <button type="button" class="btn" id="btnQuickSavePlan">
+              <i data-lucide="bookmark-plus"></i>
+              <span>Save to Plan</span>
+            </button>
             <button type="button" class="btn btn-primary" id="btnMakeThisVideo">
               <span>Make this video</span>
               <i data-lucide="arrow-right"></i>
@@ -425,6 +429,25 @@ export async function renderIdeaPage(container, ideaId) {
     });
 
     container.querySelector('#btnBackIdeas')?.addEventListener('click', () => navigate('ideas'));
+    container.querySelector('#btnQuickSavePlan')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api.createPlanItem({
+          idea_id: idea.id,
+          idea_name: idea.name,
+          title: titles[0] || idea.name,
+          stage: 'ideas',
+          format: 'tutorial',
+        });
+        toast('Saved straight to My Plan.');
+        btn.innerHTML = '<i data-lucide="check"></i><span>In My Plan</span>';
+        refreshIcons();
+      } catch (err) {
+        toast(err.message);
+        btn.disabled = false;
+      }
+    });
     container.querySelector('#btnMakeThisVideo')?.addEventListener('click', () => openMakeWithTitle(titles[0] || idea.name));
 
     container.querySelector('#btnDismissIdea')?.addEventListener('click', async () => {

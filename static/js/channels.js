@@ -8,24 +8,36 @@ import {
 } from './ui.js';
 
 let _viewMode = 'table';
+let _chSortBy = 'subs';
 
 export async function renderChannels(container, updateChrome) {
   renderLoading(container, 'Loading tracked channels…');
   try {
     const data = await api.channels();
-    const channels = (data.channels || []).slice().sort((a, b) => {
-      if (a.is_mine && !b.is_mine) return -1;
-      if (!a.is_mine && b.is_mine) return 1;
-      return (b.subscribers_raw || 0) - (a.subscribers_raw || 0);
-    });
-    if (updateChrome) updateChrome({ channelCount: channels.length });
+    const rawChannels = data.channels || [];
+    if (updateChrome) updateChrome({ channelCount: rawChannels.length });
+
+    function getSortedChannels() {
+      return rawChannels.slice().sort((a, b) => {
+        if (a.is_mine && !b.is_mine) return -1;
+        if (!a.is_mine && b.is_mine) return 1;
+        if (_chSortBy === 'usual') return (b.usual_views || 0) - (a.usual_views || 0);
+        if (_chSortBy === 'vps') return (b.views_per_sub_pct || 0) - (a.views_per_sub_pct || 0);
+        if (_chSortBy === 'hit_rate') return (b.hit_rate_pct || 0) - (a.hit_rate_pct || 0);
+        if (_chSortBy === 'velocity') return (b.best_velocity || 0) - (a.best_velocity || 0);
+        if (_chSortBy === 'uploads') return (b.uploads_per_month || 0) - (a.uploads_per_month || 0);
+        if (_chSortBy === 'recent') return String(b.latest_upload || '').localeCompare(String(a.latest_upload || ''));
+        return (b.subscribers_raw || 0) - (a.subscribers_raw || 0);
+      });
+    }
 
     const sel = state.selectedCompare;
     for (const id of [...sel]) {
-      if (!channels.some((c) => c.id === id)) sel.delete(id);
+      if (!rawChannels.some((c) => c.id === id)) sel.delete(id);
     }
 
     function drawList() {
+      const channels = getSortedChannels();
       container.innerHTML = `
         <section class="cinema-hero hero-channels">
           <div>
@@ -34,7 +46,7 @@ export async function renderChannels(container, updateChrome) {
               <span>${channels.length} tracked · ${data.last_updated ? `Updated ${esc(fmtAgo(data.last_updated))}` : 'Live YouTube data'}</span>
             </div>
             <h1 class="cinema-title">Channels Like <em>Yours</em></h1>
-            <p class="cinema-sub">Compare usual views, spot each channel's biggest hits, and keep your own channel pinned at the top.</p>
+            <p class="cinema-sub">Compare usual views, views-per-sub health, hit rates, and fastest velocity across your niche. Your own channel stays pinned at the top.</p>
           </div>
           <div class="cinema-actions">
             <button type="button" class="btn" id="btnCompareSelected" ${sel.size >= 2 && sel.size <= 3 ? '' : 'disabled'}>
@@ -48,15 +60,26 @@ export async function renderChannels(container, updateChrome) {
           </div>
         </section>
 
-        <div class="row-between" style="margin-bottom:14px">
-          <span class="muted">Tick 2 or 3 channels to compare them side by side.</span>
-          <div class="tabs" style="margin-bottom:0">
-            <button type="button" class="tab-btn ${_viewMode === 'table' ? 'active' : ''}" data-ch-view="table">
-              <i data-lucide="list" style="width:14px;height:14px"></i> Table
-            </button>
-            <button type="button" class="tab-btn ${_viewMode === 'cards' ? 'active' : ''}" data-ch-view="cards">
-              <i data-lucide="layout-grid" style="width:14px;height:14px"></i> Cards
-            </button>
+        <div class="row-between" style="margin-bottom:14px;flex-wrap:wrap;gap:10px">
+          <span class="muted">Tick 2 or 3 channels to compare side by side.</span>
+          <div class="row" style="gap:10px;flex-wrap:wrap">
+            <select class="select" id="selChannelSort" style="width:auto;padding:7px 11px;font-size:13px">
+              <option value="subs" ${_chSortBy === 'subs' ? 'selected' : ''}>Sort: Subscribers</option>
+              <option value="usual" ${_chSortBy === 'usual' ? 'selected' : ''}>Sort: Usual views</option>
+              <option value="vps" ${_chSortBy === 'vps' ? 'selected' : ''}>Sort: Views / Sub % (Health)</option>
+              <option value="hit_rate" ${_chSortBy === 'hit_rate' ? 'selected' : ''}>Sort: Hit rate (%)</option>
+              <option value="velocity" ${_chSortBy === 'velocity' ? 'selected' : ''}>Sort: Best velocity</option>
+              <option value="uploads" ${_chSortBy === 'uploads' ? 'selected' : ''}>Sort: Uploads / month</option>
+              <option value="recent" ${_chSortBy === 'recent' ? 'selected' : ''}>Sort: Latest upload</option>
+            </select>
+            <div class="tabs" style="margin-bottom:0">
+              <button type="button" class="tab-btn ${_viewMode === 'table' ? 'active' : ''}" data-ch-view="table">
+                <i data-lucide="list" style="width:14px;height:14px"></i> Table
+              </button>
+              <button type="button" class="tab-btn ${_viewMode === 'cards' ? 'active' : ''}" data-ch-view="cards">
+                <i data-lucide="layout-grid" style="width:14px;height:14px"></i> Cards
+              </button>
+            </div>
           </div>
         </div>
 
@@ -69,6 +92,8 @@ export async function renderChannels(container, updateChrome) {
                   <th>Channel</th>
                   <th>Subscribers</th>
                   <th>Usual views</th>
+                  <th title="Usual views divided by subscribers — shows how active a channel's audience is">Views / Sub</th>
+                  <th>Hit rate</th>
                   <th>Last upload</th>
                   <th>Latest hit</th>
                 </tr>
@@ -89,16 +114,18 @@ export async function renderChannels(container, updateChrome) {
                               ${esc(ch.name)}
                               ${ch.is_mine ? '<span class="badge badge-popular" style="margin-left:6px">You</span>' : ''}
                             </div>
-                            <div class="ch-cell-sub">${esc(ch.handle || '')}</div>
+                            <div class="ch-cell-sub">${esc(ch.handle || '')}${ch.uploads_per_month ? ` · ${ch.uploads_per_month}/mo` : ''}</div>
                           </div>
                         </div>
                       </td>
                       <td>${fmtNum(ch.subscribers_raw || 0)}</td>
-                      <td>${ch.usual_views ? fmtNum(ch.usual_views) : '<span class="muted">Not enough data</span>'}</td>
+                      <td>${ch.usual_views ? fmtNum(ch.usual_views) : '<span class="muted">—</span>'}</td>
+                      <td>${ch.views_per_sub_pct != null ? `<span style="color:${ch.views_per_sub_pct >= 15 ? '#34d399' : 'var(--text-2)'};font-weight:600">${ch.views_per_sub_pct}%</span>` : '<span class="muted">—</span>'}</td>
+                      <td>${ch.hit_rate_pct != null ? `${ch.hit_rate_pct}%` : '<span class="muted">—</span>'}</td>
                       <td>${ch.latest_upload ? esc(fmtDateShort(ch.latest_upload)) : '—'}</td>
                       <td>
                         ${hit
-                          ? `<a href="${esc(hit.url)}" target="_blank" rel="noopener" style="color:var(--text)">${esc(hit.title.slice(0, 44))}${hit.title.length > 44 ? '…' : ''}</a> <span style="color:#34d399;font-size:12.5px;font-weight:600">(${hit.multiplier}× usual)</span>`
+                          ? `<a href="${esc(hit.url)}" target="_blank" rel="noopener" style="color:var(--text)">${esc(hit.title.slice(0, 40))}${hit.title.length > 40 ? '…' : ''}</a> <span style="color:#34d399;font-size:12.5px;font-weight:600">(${hit.multiplier}×)</span>`
                           : '<span class="muted">No hits yet</span>'}
                       </td>
                     </tr>
@@ -118,7 +145,7 @@ export async function renderChannels(container, updateChrome) {
                       <img src="${esc(ch.logo_url)}" alt="" />
                       <div>
                         <div class="ch-cell-name">${esc(ch.name)}</div>
-                        <div class="ch-cell-sub">${esc(ch.handle || '')}</div>
+                        <div class="ch-cell-sub">${esc(ch.handle || '')}${ch.uploads_per_month ? ` · ${ch.uploads_per_month} uploads/mo` : ''}</div>
                       </div>
                     </div>
                     ${ch.is_mine ? '<span class="badge badge-popular">You</span>' : ''}
@@ -133,8 +160,12 @@ export async function renderChannels(container, updateChrome) {
                       <div style="font-size:16px;font-weight:700" class="tabular">${ch.usual_views ? fmtNum(ch.usual_views) : '—'}</div>
                     </div>
                     <div>
-                      <div class="muted" style="font-size:11.5px">Last upload</div>
-                      <div style="font-size:14px;font-weight:600">${ch.latest_upload ? esc(fmtDateShort(ch.latest_upload)) : '—'}</div>
+                      <div class="muted" style="font-size:11.5px">Views / Sub</div>
+                      <div style="font-size:15px;font-weight:700;color:${(ch.views_per_sub_pct || 0) >= 15 ? '#34d399' : 'var(--text)'}" class="tabular">${ch.views_per_sub_pct != null ? `${ch.views_per_sub_pct}%` : '—'}</div>
+                    </div>
+                    <div>
+                      <div class="muted" style="font-size:11.5px">Hit rate</div>
+                      <div style="font-size:15px;font-weight:700" class="tabular">${ch.hit_rate_pct != null ? `${ch.hit_rate_pct}%` : '—'}</div>
                     </div>
                   </div>
                   ${hit ? `<div class="muted" style="font-size:12.5px">Latest hit: <strong style="color:#34d399">${hit.multiplier}× usual</strong> — ${esc(hit.title.slice(0, 48))}</div>` : ''}
@@ -149,6 +180,11 @@ export async function renderChannels(container, updateChrome) {
           </div>
         `}
       `;
+
+      container.querySelector('#selChannelSort')?.addEventListener('change', (e) => {
+        _chSortBy = e.target.value;
+        drawList();
+      });
 
       container.querySelectorAll('[data-ch-view]').forEach((b) => {
         b.addEventListener('click', () => {
@@ -193,9 +229,12 @@ export async function renderChannels(container, updateChrome) {
                 <thead>
                   <tr>
                     <th>Channel</th>
-                    <th>Subscribers</th>
-                    <th>Usual views</th>
-                    <th>Last upload</th>
+                    <th>Subs</th>
+                    <th>Usual</th>
+                    <th>Views/Sub</th>
+                    <th>Hit rate</th>
+                    <th>Best vel.</th>
+                    <th>Uploads/mo</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -204,7 +243,10 @@ export async function renderChannels(container, updateChrome) {
                       <td><strong>${esc(c.name)}</strong> ${c.is_mine ? '<span class="badge badge-popular" style="margin-left:4px">You</span>' : ''}</td>
                       <td>${fmtNum(c.subscribers_raw)}</td>
                       <td>${c.usual_views ? fmtNum(c.usual_views) : '—'}</td>
-                      <td>${c.latest_upload ? esc(fmtDateShort(c.latest_upload)) : '—'}</td>
+                      <td>${c.views_per_sub_pct != null ? `${c.views_per_sub_pct}%` : '—'}</td>
+                      <td>${c.hit_rate_pct != null ? `${c.hit_rate_pct}%` : '—'}</td>
+                      <td>${c.best_velocity ? `${fmtNum(c.best_velocity)}/d` : '—'}</td>
+                      <td>${c.uploads_per_month ?? '—'}</td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -524,36 +566,136 @@ export async function renderChannelPage(container, channelId) {
         ` : `<div class="card"><p class="muted">No videos reached 2× usual views (${data.usual_views ? fmtNum(data.usual_views) : '—'}) yet.</p></div>`;
       } else {
         const h = data.habits;
-        if (!h) {
-          tabBody = `<div class="card"><p class="muted">Upload habits appear after at least 20 videos are loaded (${data.loaded_videos} loaded so far).</p></div>`;
-        } else {
-          const days = Object.entries(h.day_counts || {}).sort((a, b) => b[1] - a[1]);
-          tabBody = `
-            <div class="stat-strip">
-              <div class="stat-item">
-                <div class="stat-label">Uploads per month</div>
-                <div class="stat-value">${h.uploads_per_month ?? '—'}</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">Best day (median views)</div>
-                <div class="stat-value">${h.best_day ? esc(h.best_day) : 'Not enough data'}</div>
-              </div>
-              <div class="stat-item">
-                <div class="stat-label">Videos checked</div>
-                <div class="stat-value">${h.sample_count}</div>
-              </div>
-            </div>
-            <div class="card stack">
-              <h3 class="section-title">When they usually post</h3>
-              ${days.map(([day, count]) => `
-                <div class="row-between" style="padding:6px 0;border-bottom:1px solid var(--border)">
-                  <span>${esc(day)}</span>
-                  <span class="muted tabular">${count} video${count === 1 ? '' : 's'}</span>
+        const buckets = data.duration_buckets || [];
+        const bestBucket = buckets.slice().sort((a, b) => (b.median_views || 0) - (a.median_views || 0))[0] || null;
+        const fmtSplit = data.format_split || {};
+        const pillars = data.top_hit_pillars || [];
+        const growthSnaps = data.growth_snapshots || [];
+        const days = h ? Object.entries(h.day_counts || {}).sort((a, b) => b[1] - a[1]) : [];
+        const maxDayCount = days.length ? Math.max(...days.map((d) => d[1])) : 1;
+
+        tabBody = `
+          <div class="stack" style="gap:16px">
+            <!-- Recent 30 Long Videos Performance Chart -->
+            <div class="card">
+              <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+                <div>
+                  <h3 class="section-title">Recent 30 Long Videos vs Usual Baseline</h3>
+                  <p class="muted" style="font-size:12.5px">Green bars = 2×+ breakout hits · Dashed line = usual median (${data.usual_views ? fmtNum(data.usual_views) : '—'})</p>
                 </div>
-              `).join('')}
+              </div>
+              <div class="chart-wrap" style="height:240px">
+                <canvas id="chPerfChart"></canvas>
+              </div>
             </div>
-          `;
-        }
+
+            ${growthSnaps.length >= 2 ? `
+              <div class="card">
+                <div class="row-between" style="margin-bottom:8px">
+                  <div>
+                    <h3 class="section-title">Subscriber Growth History</h3>
+                    <p class="muted" style="font-size:12.5px">${growthSnaps.length} daily snapshots tracked</p>
+                  </div>
+                </div>
+                <div class="chart-wrap" style="height:200px">
+                  <canvas id="chGrowthChart"></canvas>
+                </div>
+              </div>
+            ` : ''}
+
+            <div class="deep-grid">
+              <!-- Duration Sweet-Spot Table -->
+              <div class="card stack" style="gap:12px">
+                <div>
+                  <h3 class="section-title">Video Length Sweet-Spot</h3>
+                  <p class="muted" style="font-size:12.5px">Which video lengths get the highest median views & hit rate on this channel</p>
+                </div>
+                ${buckets.length ? `
+                  <div class="stack" style="gap:8px">
+                    ${buckets.map((b) => {
+                      const isBest = bestBucket && b.key === bestBucket.key;
+                      return `
+                        <div class="row-between" style="padding:10px 12px;border-radius:var(--radius);background:#0b0b0e;border:1px solid ${isBest ? 'rgba(16,185,129,0.4)' : 'var(--border)'}">
+                          <div>
+                            <strong style="color:var(--text)">${esc(b.label)}</strong>
+                            ${isBest ? '<span class="badge badge-gap" style="margin-left:6px;padding:2px 7px;font-size:11px">Sweet spot</span>' : ''}
+                            <div class="muted" style="font-size:12px">${b.count} video${b.count === 1 ? '' : 's'} · ${b.hits} hit${b.hits === 1 ? '' : 's'} (${b.hit_rate_pct}%)</div>
+                          </div>
+                          <div style="text-align:right">
+                            <div style="font-weight:700;color:${isBest ? '#34d399' : 'var(--text)'}" class="tabular">${fmtNum(b.median_views)}</div>
+                            <div class="muted" style="font-size:11.5px">median views</div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : '<p class="muted">Not enough long videos with durations yet.</p>'}
+              </div>
+
+              <!-- Long vs Shorts + Top Hit Pillars -->
+              <div class="card stack" style="gap:14px">
+                <div>
+                  <h3 class="section-title">Long Videos vs Shorts</h3>
+                  <div class="deep-grid" style="margin-top:10px">
+                    <div class="deep-panel">
+                      <div class="deep-label">Long Videos</div>
+                      <div style="font-size:20px;font-weight:700" class="tabular">${fmtNum(fmtSplit.long?.median_views || 0)}</div>
+                      <div class="muted" style="font-size:12px">median · ${fmtSplit.long?.count || 0} vids${fmtSplit.long?.avg_like_rate_pct ? ` · ${fmtSplit.long.avg_like_rate_pct}% likes` : ''}</div>
+                    </div>
+                    <div class="deep-panel">
+                      <div class="deep-label">Shorts</div>
+                      <div style="font-size:20px;font-weight:700" class="tabular">${fmtNum(fmtSplit.short?.median_views || 0)}</div>
+                      <div class="muted" style="font-size:12px">median · ${fmtSplit.short?.count || 0} vids${fmtSplit.short?.avg_like_rate_pct ? ` · ${fmtSplit.short.avg_like_rate_pct}% likes` : ''}</div>
+                    </div>
+                  </div>
+                </div>
+
+                ${pillars.length ? `
+                  <div>
+                    <h3 class="section-title" style="margin-bottom:6px">Top Hit Pillars (Click to Filter Videos)</h3>
+                    <div class="demand-chips">
+                      ${pillars.map((p) => `
+                        <button type="button" class="chip" data-filter-pillar="${esc(p.topic)}" style="padding:5px 11px;font-size:12.5px">
+                          <span>${esc(p.topic)}</span>
+                          <span class="muted">(${p.hits})</span>
+                        </button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            ${h ? `
+              <div class="stat-strip" style="margin-bottom:0">
+                <div class="stat-item">
+                  <div class="stat-label">Uploads per month</div>
+                  <div class="stat-value">${h.uploads_per_month ?? '—'}</div>
+                </div>
+                <div class="stat-item">
+                  <div class="stat-label">Best upload day (median)</div>
+                  <div class="stat-value">${h.best_day ? esc(h.best_day) : 'Not enough data'}</div>
+                </div>
+                <div class="stat-item">
+                  <div class="stat-label">Videos analyzed</div>
+                  <div class="stat-value">${h.sample_count}</div>
+                </div>
+              </div>
+              <div class="card stack">
+                <h3 class="section-title">When they usually post</h3>
+                ${days.map(([day, count]) => `
+                  <div class="row-between" style="padding:7px 0;border-bottom:1px solid var(--border);gap:14px">
+                    <span style="min-width:95px">${esc(day)}</span>
+                    <div style="flex:1;height:7px;background:rgba(255,255,255,0.06);border-radius:99px;overflow:hidden">
+                      <div style="width:${Math.round((count / maxDayCount) * 100)}%;height:100%;background:var(--accent);border-radius:99px"></div>
+                    </div>
+                    <span class="muted tabular" style="min-width:72px;text-align:right">${count} video${count === 1 ? '' : 's'}</span>
+                  </div>
+                `).join('')}
+              </div>
+            ` : `<div class="card"><p class="muted">Upload day habits appear after 20+ videos are loaded (${data.loaded_videos} loaded).</p></div>`}
+          </div>
+        `;
       }
 
       container.innerHTML = `
@@ -607,7 +749,7 @@ export async function renderChannelPage(container, channelId) {
         <div class="tabs">
           <button type="button" class="tab-btn ${activeTab === 'videos' ? 'active' : ''}" data-tab="videos">All Videos (${allVideos.length})</button>
           <button type="button" class="tab-btn ${activeTab === 'hits' ? 'active' : ''}" data-tab="hits">Their hits (${allHits.length})</button>
-          <button type="button" class="tab-btn ${activeTab === 'habits' ? 'active' : ''}" data-tab="habits">Upload habits</button>
+          <button type="button" class="tab-btn ${activeTab === 'habits' ? 'active' : ''}" data-tab="habits">Analytics &amp; Habits</button>
         </div>
 
         ${tabBody}
@@ -662,6 +804,98 @@ export async function renderChannelPage(container, channelId) {
           hitsSortBy = e.target.value;
           draw();
         });
+      }
+
+      if (activeTab === 'habits') {
+        container.querySelectorAll('[data-filter-pillar]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            searchText = btn.dataset.filterPillar;
+            typeFilter = 'all';
+            activeTab = 'videos';
+            draw();
+          });
+        });
+
+        // Render Chart.js Performance Timeline & Growth History
+        if (window.Chart) {
+          const perfCanvas = container.querySelector('#chPerfChart');
+          const recent30 = longVids.slice(0, 30).reverse();
+          if (perfCanvas && recent30.length) {
+            new window.Chart(perfCanvas.getContext('2d'), {
+              type: 'bar',
+              data: {
+                labels: recent30.map((v) => fmtDateShort(v.date)),
+                datasets: [
+                  {
+                    type: 'bar',
+                    label: 'Views',
+                    data: recent30.map((v) => Number(v.view_count) || 0),
+                    backgroundColor: recent30.map((v) => v.is_hit ? 'rgba(16, 185, 129, 0.82)' : 'rgba(255, 255, 255, 0.22)'),
+                    borderRadius: 5,
+                  },
+                  ...(data.usual_views ? [{
+                    type: 'line',
+                    label: 'Usual views',
+                    data: recent30.map(() => data.usual_views),
+                    borderColor: '#f59e0b',
+                    borderDash: [5, 5],
+                    borderWidth: 1.8,
+                    pointRadius: 0,
+                  }] : []),
+                ],
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                  legend: { display: false },
+                  tooltip: {
+                    callbacks: {
+                      title: (items) => {
+                        const v = recent30[items[0].dataIndex];
+                        return v ? v.title : '';
+                      },
+                      label: (ctx) => `${ctx.dataset.label}: ${fmtNum(ctx.parsed.y)}`,
+                    },
+                  },
+                },
+                scales: {
+                  x: { grid: { display: false }, ticks: { color: '#71717a', maxRotation: 0, autoSkip: true } },
+                  y: { grid: { color: 'rgba(255,255,255,0.06)' }, ticks: { color: '#71717a', callback: (v) => fmtNum(v) } },
+                },
+              },
+            });
+          }
+
+          const growthCanvas = container.querySelector('#chGrowthChart');
+          const gSnaps = data.growth_snapshots || [];
+          if (growthCanvas && gSnaps.length >= 2) {
+            new window.Chart(growthCanvas.getContext('2d'), {
+              type: 'line',
+              data: {
+                labels: gSnaps.map((s) => fmtDateShort(s.date)),
+                datasets: [{
+                  label: 'Subscribers',
+                  data: gSnaps.map((s) => Number(s.subscribers) || 0),
+                  borderColor: '#ff3b30',
+                  backgroundColor: 'rgba(255, 59, 48, 0.12)',
+                  fill: true,
+                  tension: 0.25,
+                  borderWidth: 2,
+                }],
+              },
+              options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                  x: { grid: { display: false }, ticks: { color: '#71717a' } },
+                  y: { grid: { color: 'rgba(255,255,255,0.06)' }, ticks: { color: '#71717a', callback: (v) => fmtNum(v) } },
+                },
+              },
+            });
+          }
+        }
       }
 
       container.querySelector('#btnRefreshCh')?.addEventListener('click', async (e) => {

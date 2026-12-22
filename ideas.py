@@ -1215,17 +1215,39 @@ def build_ideas_payload(
         if not v.get("is_short")
     ][:10]
 
-    # Channel summaries for Channels table
+    # Channel summaries for Channels table & fast comparison
     channel_summaries: dict[str, dict[str, Any]] = {}
     for ch in channels:
         cid = ch["id"]
         vids = annotated_by_ch.get(cid, [])
         ch_hits = sorted([v for v in vids if v.get("is_hit")], key=lambda x: x.get("date") or "", reverse=True)
+        long_eligible = [v for v in vids if not v.get("is_short") and (not v.get("too_new") or v.get("is_early_breakout"))]
+        hit_rate = int(round((len(ch_hits) / len(long_eligible)) * 100)) if long_eligible else None
+        subs_raw = int(ch.get("subscribers_raw") or ch.get("subscriber_count") or 0)
+        usual_v = usual_by_ch.get(cid)
+        views_per_sub_pct = round((usual_v / subs_raw) * 100.0, 1) if (usual_v and subs_raw > 0) else None
+        best_vel = max((int(v.get("views_per_day") or 0) for v in vids), default=0) or None
+
+        # Quick uploads/month from last 20 long videos
+        ch_dates = sorted(
+            [dt for v in vids if not v.get("is_short") for dt in [_parse_iso_dt(v.get("published_at") or v.get("date"))] if dt],
+            reverse=True,
+        )
+        up_per_mo = None
+        if len(ch_dates) >= 2:
+            span = max(14.0, (ch_dates[0] - ch_dates[min(len(ch_dates) - 1, 19)]).total_seconds() / 86400.0)
+            up_per_mo = round((min(len(ch_dates), 20) / span) * 30.0, 1)
+
         latest_upload = max((v.get("published_at") or v.get("date") or "" for v in vids), default="")
         channel_summaries[cid] = {
-            "usual_views": usual_by_ch.get(cid),
+            "usual_views": usual_v,
             "usual_sample_size": sample_by_ch.get(cid, 0),
             "loaded_videos": len(vids),
+            "hit_count": len(ch_hits),
+            "hit_rate_pct": hit_rate,
+            "views_per_sub_pct": views_per_sub_pct,
+            "best_velocity": best_vel,
+            "uploads_per_month": up_per_mo,
             "latest_upload": latest_upload[:10] if latest_upload else "",
             "latest_hit": (
                 {

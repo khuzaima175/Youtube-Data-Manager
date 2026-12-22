@@ -42,6 +42,11 @@ def list_channels():
             "usual_views": s.get("usual_views"),
             "usual_sample_size": s.get("usual_sample_size", 0),
             "loaded_videos": s.get("loaded_videos", 0),
+            "hit_count": s.get("hit_count", 0),
+            "hit_rate_pct": s.get("hit_rate_pct"),
+            "views_per_sub_pct": s.get("views_per_sub_pct"),
+            "best_velocity": s.get("best_velocity"),
+            "uploads_per_month": s.get("uploads_per_month"),
             "latest_upload": s.get("latest_upload") or (ch.get("video") or {}).get("date") or "",
             "latest_hit": s.get("latest_hit"),
         })
@@ -243,6 +248,66 @@ def channel_detail(channel_id: str):
             "day_counts": dict(day_counts),
         }
 
+    # Duration sweet-spot buckets across eligible long videos
+    bucket_defs = [
+        ("under_5", "Under 5 min", 1, 299),
+        ("5_10", "5 – 10 min", 300, 599),
+        ("10_20", "10 – 20 min", 600, 1199),
+        ("over_20", "20+ min", 1200, 999999),
+    ]
+    duration_buckets = []
+    for key, label, lo, hi in bucket_defs:
+        b_vids = [
+            v for v in long_vids
+            if (not v.get("too_new") or v.get("is_early_breakout"))
+            and lo <= int(v.get("duration_secs") or 0) <= hi
+        ]
+        if not b_vids:
+            continue
+        b_views = sorted(int(v.get("view_count") or 0) for v in b_vids)
+        b_hits = sum(1 for v in b_vids if v.get("is_hit"))
+        duration_buckets.append({
+            "key": key,
+            "label": label,
+            "count": len(b_vids),
+            "median_views": b_views[len(b_views) // 2],
+            "hits": b_hits,
+            "hit_rate_pct": int(round((b_hits / len(b_vids)) * 100)),
+        })
+
+    # Long vs Shorts performance split
+    short_vids = [v for v in annotated if v.get("is_short")]
+    def _fmt_summary(vlist):
+        if not vlist:
+            return {"count": 0, "median_views": 0, "avg_like_rate_pct": None}
+        vs = sorted(int(v.get("view_count") or 0) for v in vlist)
+        lr = [float(v.get("like_rate_pct") or 0) for v in vlist if float(v.get("like_rate_pct") or 0) > 0]
+        return {
+            "count": len(vlist),
+            "median_views": vs[len(vs) // 2],
+            "avg_like_rate_pct": round(sum(lr) / len(lr), 2) if lr else None,
+        }
+
+    # Top recurring hit topics / phrases on this channel
+    ignored = ideas.build_channel_name_tokens(channels)
+    pillar_counts: Counter = Counter()
+    for h in hits:
+        if h.get("ai_topic"):
+            pillar_counts[str(h["ai_topic"]).strip()] += 1
+        else:
+            seen_p = set()
+            for p in ideas.extract_phrases(h.get("title", ""), ignored):
+                if all(w in ideas.GENERIC_SINGLE_WORDS for w in p.split()):
+                    continue
+                if p not in seen_p:
+                    seen_p.add(p)
+                    pillar_counts[p.title()] += 1
+    top_hit_pillars = [{"topic": k, "hits": c} for k, c in pillar_counts.most_common(8) if c >= 2]
+    if not top_hit_pillars:
+        top_hit_pillars = [{"topic": k, "hits": c} for k, c in pillar_counts.most_common(6)]
+
+    growth_snapshots = db.load_snapshots().get(channel_id, [])[-30:]
+
     return jsonify({
         "channel": ch,
         "usual_views": usual,
@@ -250,6 +315,13 @@ def channel_detail(channel_id: str):
         "videos": annotated,
         "hits": hits,
         "habits": habits,
+        "duration_buckets": duration_buckets,
+        "format_split": {
+            "long": _fmt_summary(long_vids),
+            "short": _fmt_summary(short_vids),
+        },
+        "top_hit_pillars": top_hit_pillars,
+        "growth_snapshots": growth_snapshots,
         "loaded_videos": len(annotated),
     })
 
@@ -275,6 +347,10 @@ def compare_channels():
                 "subscribers_raw": int(ch.get("subscribers_raw") or 0),
                 "total_videos_raw": int(ch.get("total_videos_raw") or 0),
                 "usual_views": s.get("usual_views"),
+                "views_per_sub_pct": s.get("views_per_sub_pct"),
+                "hit_rate_pct": s.get("hit_rate_pct"),
+                "uploads_per_month": s.get("uploads_per_month"),
+                "best_velocity": s.get("best_velocity"),
                 "latest_upload": s.get("latest_upload") or "",
                 "latest_hit": s.get("latest_hit"),
             })
