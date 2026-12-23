@@ -1,7 +1,7 @@
 // home.js — Warm Obsidian Studio Home: "What should I make next?"
 
 import { api } from './api.js';
-import { navigate } from './state.js';
+import { navigate, state } from './state.js';
 import {
   esc, fmtAgo, fmtDateShort, fmtNum,
   refreshIcons, renderError, renderIdeaCard, renderLoading, thumbFallback, toast,
@@ -127,9 +127,13 @@ function drawPerformanceChart(canvas, orderedVideos, usualViews, onSelect) {
 }
 
 export async function renderHome(container, updateChrome) {
-  renderLoading(container, 'Reading your channels and finding ideas…');
+  const seq = state.renderSeq;
+  if (!api.hasCached('/api/home')) {
+    renderLoading(container, 'Reading your channels and finding ideas…');
+  }
   try {
     const data = await api.home();
+    if (seq !== state.renderSeq) return;
     updateChrome({
       myChannel: data.my_channel,
       channelCount: data.channel_count,
@@ -364,7 +368,10 @@ export async function renderHome(container, updateChrome) {
     });
 
     refreshIcons();
+    // Gently warm the other main tabs in the background so first tab clicks are instant.
+    setTimeout(() => api.prefetchCoreTabs(), 400);
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => renderHome(container, updateChrome));
   }
 }

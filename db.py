@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,6 +26,53 @@ from typing import Any
 from supabase import Client, create_client
 
 _local = threading.local()
+
+# Short-TTL thread-safe read cache for small/frequently-read Supabase tables.
+_read_cache_lock = threading.Lock()
+_read_cache: dict[str, tuple[float, Any]] = {}
+READ_CACHE_TTL = 5 * 60
+PLAN_CACHE_TTL = 2 * 60
+QUOTA_CACHE_TTL = 60
+
+# Explicit column list excluding the heavy 768-dim `embedding` vector for non-clustering reads.
+_VIDEO_SLIM_COLS = (
+    "video_id,channel_id,title,published_at,duration_seconds,views,likes,comments,"
+    "thumbnail_url,thumbnail_width,thumbnail_height,is_short,last_synced_at,"
+    "description,tags,category_id,ai_topic,ai_angle,ai_audience,ai_hook"
+)
+
+
+def _cache_disabled() -> bool:
+    return bool(os.getenv("PYTEST_CURRENT_TEST"))
+
+
+def _cache_get(key: str, ttl: float = READ_CACHE_TTL) -> tuple[bool, Any]:
+    if _cache_disabled():
+        return False, None
+    now = time.time()
+    with _read_cache_lock:
+        entry = _read_cache.get(key)
+        if entry and (now - entry[0] < ttl):
+            return True, entry[1]
+    return False, None
+
+
+def _cache_set(key: str, value: Any) -> None:
+    if _cache_disabled():
+        return
+    with _read_cache_lock:
+        _read_cache[key] = (time.time(), value)
+
+
+def invalidate_read_cache(*prefixes: str) -> None:
+    """Clear all cached DB reads or only keys matching any prefix."""
+    with _read_cache_lock:
+        if not prefixes:
+            _read_cache.clear()
+            return
+        for k in list(_read_cache.keys()):
+            if any(k == p or k.startswith(p) for p in prefixes):
+                _read_cache.pop(k, None)
 
 # In-memory fallback only if Supabase tables have not been created yet.
 _mem_settings: dict[str, Any] = {}
@@ -118,10 +166,15 @@ def _normalize_channel(row: dict[str, Any]) -> dict[str, Any]:
 # ── Channels ──────────────────────────────────────────────────────────────────
 
 def load_channels() -> list[dict[str, Any]]:
+    hit, cached = _cache_get("channels")
+    if hit:
+        return [dict(c) for c in cached]
     try:
         sb = get_sb()
         r = sb.table("channels").select("*").order("added_at").execute()
-        return [_normalize_channel(row) for row in (r.data or [])]
+        out = [_normalize_channel(row) for row in (r.data or [])]
+        _cache_set("channels", out)
+        return [dict(c) for c in out]
     except Exception as exc:
         print(f"[db] load_channels failed: {exc}")
         return []
@@ -142,6 +195,7 @@ def add_channel(channel: dict[str, Any]) -> dict[str, Any]:
             sb.table("channels").insert(payload).execute()
         else:
             raise
+    invalidate_read_cache("channels")
     return _normalize_channel({**payload, "is_mine": mine})
 
 
@@ -158,6 +212,7 @@ def update_channel(channel_id: str, fields: dict[str, Any]) -> None:
             sb.table("channels").update(payload).eq("id", channel_id).execute()
         else:
             raise
+    invalidate_read_cache("channels")
 
 
 def set_mine_channel(channel_id: str) -> list[dict[str, Any]]:
@@ -172,12 +227,14 @@ def set_mine_channel(channel_id: str) -> list[dict[str, Any]]:
             update_channel(ch["id"], {"is_mine": is_target, "is_primary": is_target})
             ch["is_mine"] = is_target
             ch["is_primary"] = is_target
+    invalidate_read_cache("channels")
     return channels
 
 
 def delete_channel(channel_id: str) -> None:
     sb = get_sb()
     sb.table("channels").delete().eq("id", channel_id).execute()
+    invalidate_read_cache("channels", "snapshots:", "video_snapshots:")
 
 
 # ── Videos ────────────────────────────────────────────────────────────────────
@@ -249,24 +306,41 @@ def upsert_videos(channel_id: str, videos: list[dict[str, Any]]) -> int:
                     sb.table("videos").upsert(core_rows[i:i + 100], on_conflict="video_id").execute()
                 else:
                     raise
+        invalidate_read_cache("last_video_sync")
         return len(core_rows)
     except Exception as exc:
         print(f"[db] upsert_videos failed for {channel_id}: {exc}")
         return 0
 
 
-def load_videos(channel_id: str | None = None, limit: int = 10000) -> list[dict[str, Any]]:
+def load_videos(
+    channel_id: str | None = None,
+    limit: int = 10000,
+    include_embeddings: bool = True,
+) -> list[dict[str, Any]]:
     """Load persisted videos from Supabase, normalized for ideas.py and API output."""
     try:
         sb = get_sb()
         all_rows: list[dict[str, Any]] = []
         page_size = 1000
         offset = 0
+        select_cols = "*" if include_embeddings else _VIDEO_SLIM_COLS
         while len(all_rows) < limit:
-            q = sb.table("videos").select("*").order("published_at", desc=True)
+            q = sb.table("videos").select(select_cols).order("published_at", desc=True)
             if channel_id:
                 q = q.eq("channel_id", channel_id)
-            r = q.range(offset, offset + page_size - 1).execute()
+            try:
+                r = q.range(offset, offset + page_size - 1).execute()
+            except Exception as col_exc:
+                # Backward-compat if pre-v5 schema is missing newer columns
+                if select_cols != "*" and ("PGRST" in str(col_exc) or "column" in str(col_exc).lower()):
+                    select_cols = "*"
+                    q = sb.table("videos").select("*").order("published_at", desc=True)
+                    if channel_id:
+                        q = q.eq("channel_id", channel_id)
+                    r = q.range(offset, offset + page_size - 1).execute()
+                else:
+                    raise
             batch = r.data or []
             if not batch:
                 break
@@ -274,7 +348,11 @@ def load_videos(channel_id: str | None = None, limit: int = 10000) -> list[dict[
             if len(batch) < page_size:
                 break
             offset += page_size
-        return [_normalize_video(row) for row in all_rows[:limit]]
+        intel_cache = _load_local_intel_cache()
+        return [
+            _normalize_video(row, intel_cache=intel_cache, include_embeddings=include_embeddings)
+            for row in all_rows[:limit]
+        ]
     except Exception as exc:
         print(f"[db] load_videos failed: {exc}")
         return []
@@ -293,17 +371,21 @@ def _parse_embedding(val: Any) -> list[float] | None:
     return None
 
 
-def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
+def _normalize_video(
+    row: dict[str, Any],
+    intel_cache: dict[str, Any] | None = None,
+    include_embeddings: bool = True,
+) -> dict[str, Any]:
     vid_id = str(row.get("video_id") or row.get("id") or "")
     views = int(row.get("views") if row.get("views") is not None else (row.get("view_count") or row.get("views_raw") or 0))
     dur_s = int(row.get("duration_seconds") if row.get("duration_seconds") is not None else (row.get("duration_secs") or 0))
     pub = str(row.get("published_at") or row.get("date") or "")
     thumb = str(row.get("thumbnail_url") or row.get("thumb") or f"https://i.ytimg.com/vi/{vid_id}/hqdefault.jpg")
 
-    cache = _load_local_intel_cache()
+    cache = intel_cache if intel_cache is not None else _load_local_intel_cache()
     c_meta = cache["video_meta"].get(vid_id) or {}
     c_tag = cache["ai_tags"].get(vid_id) or {}
-    c_emb = cache["embeddings"].get(vid_id)
+    c_emb = cache["embeddings"].get(vid_id) if include_embeddings else None
 
     raw_tags = row.get("tags")
     if isinstance(raw_tags, str):
@@ -314,7 +396,7 @@ def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
     tags = raw_tags if isinstance(raw_tags, list) and raw_tags else (c_meta.get("tags") or [])
     desc = str(row.get("description") or c_meta.get("description") or "")
     cat_id = str(row.get("category_id") or c_meta.get("category_id") or "")
-    emb = _parse_embedding(row.get("embedding")) or _parse_embedding(c_emb)
+    emb = (_parse_embedding(row.get("embedding")) or _parse_embedding(c_emb)) if include_embeddings else None
 
     return {
         "id": vid_id,
@@ -346,11 +428,16 @@ def _normalize_video(row: dict[str, Any]) -> dict[str, Any]:
 
 def load_last_video_sync() -> str | None:
     """Return ISO timestamp of the newest last_synced_at across channels/videos."""
+    hit, cached = _cache_get("last_video_sync")
+    if hit:
+        return cached
     try:
         sb = get_sb()
         r = sb.table("videos").select("last_synced_at").order("last_synced_at", desc=True).limit(1).execute()
         if r.data and r.data[0].get("last_synced_at"):
-            return r.data[0]["last_synced_at"]
+            ts = r.data[0]["last_synced_at"]
+            _cache_set("last_video_sync", ts)
+            return ts
     except Exception:
         pass
     return None
@@ -358,10 +445,21 @@ def load_last_video_sync() -> str | None:
 
 # ── Channel & Video Snapshots ─────────────────────────────────────────────────
 
-def load_snapshots() -> dict[str, list[dict[str, Any]]]:
+def load_snapshots(channel_id: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    cache_key = f"snapshots:{channel_id or '*'}"
+    hit, cached = _cache_get(cache_key)
+    if hit:
+        return {k: list(v) for k, v in cached.items()}
+    if channel_id:
+        all_hit, all_cached = _cache_get("snapshots:*")
+        if all_hit:
+            return {channel_id: list(all_cached.get(channel_id, []))}
     try:
         sb = get_sb()
-        r = sb.table("snapshots").select("*").order("date").execute()
+        q = sb.table("snapshots").select("channel_id,date,subscribers,views").order("date")
+        if channel_id:
+            q = q.eq("channel_id", channel_id)
+        r = q.execute()
         result: dict[str, list[dict[str, Any]]] = {}
         for row in (r.data or []):
             cid = row["channel_id"]
@@ -370,7 +468,8 @@ def load_snapshots() -> dict[str, list[dict[str, Any]]]:
                 "subscribers": row["subscribers"],
                 "views": row["views"],
             })
-        return result
+        _cache_set(cache_key, result)
+        return {k: list(v) for k, v in result.items()}
     except Exception as exc:
         print(f"[db] load_snapshots failed: {exc}")
         return {}
@@ -386,6 +485,7 @@ def save_channel_snapshot(channel_id: str, subscribers: int, total_views: int) -
             "subscribers": int(subscribers),
             "views": int(total_views),
         }, on_conflict="channel_id,date").execute()
+        invalidate_read_cache("snapshots:")
     except Exception as exc:
         print(f"[db] save_channel_snapshot failed: {exc}")
 
@@ -414,14 +514,23 @@ def save_video_snapshots(rows: list[dict[str, Any]]) -> int:
                 payload[i:i + 100],
                 on_conflict="video_id,snapshot_date",
             ).execute()
+        invalidate_read_cache("video_snapshots:")
         return len(payload)
     except Exception as exc:
         print(f"[db] save_video_snapshots skipped/failed: {exc}")
         return 0
 
 
-def load_video_snapshots(days: int = 35) -> dict[str, list[dict[str, Any]]]:
+def load_video_snapshots(days: int = 35, channel_id: str | None = None) -> dict[str, list[dict[str, Any]]]:
     """Load recent daily view snapshots grouped by video_id, ordered oldest -> newest."""
+    cache_key = f"video_snapshots:{days}:{channel_id or '*'}"
+    hit, cached = _cache_get(cache_key)
+    if hit:
+        return {k: list(v) for k, v in cached.items()}
+    if channel_id:
+        all_hit, all_cached = _cache_get(f"video_snapshots:{days}:*")
+        if all_hit:
+            return {k: list(v) for k, v in all_cached.items()}
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
     out: dict[str, list[dict[str, Any]]] = {}
     try:
@@ -429,14 +538,15 @@ def load_video_snapshots(days: int = 35) -> dict[str, list[dict[str, Any]]]:
         offset = 0
         page_size = 1000
         while offset < 10000:
-            r = (
+            q = (
                 sb.table("video_snapshots")
                 .select("video_id,snapshot_date,views")
                 .gte("snapshot_date", cutoff)
                 .order("snapshot_date")
-                .range(offset, offset + page_size - 1)
-                .execute()
             )
+            if channel_id:
+                q = q.eq("channel_id", channel_id)
+            r = q.range(offset, offset + page_size - 1).execute()
             batch = r.data or []
             if not batch:
                 break
@@ -451,9 +561,10 @@ def load_video_snapshots(days: int = 35) -> dict[str, list[dict[str, Any]]]:
             if len(batch) < page_size:
                 break
             offset += page_size
+        _cache_set(cache_key, out)
     except Exception as exc:
         print(f"[db] load_video_snapshots skipped/failed: {exc}")
-    return out
+    return {k: list(v) for k, v in out.items()}
 
 
 # ── v5 Intelligence Persistence (Embeddings, AI Tags, Deep Analyses, Demand) ──
@@ -619,6 +730,9 @@ def save_search_demand_cached(query_key: str, data: dict[str, Any]) -> None:
 
 def load_app_settings() -> dict[str, Any]:
     """Load settings from Supabase app_settings table (never from disk)."""
+    hit, cached = _cache_get("app_settings")
+    if hit:
+        return dict(cached)
     merged = dict(DEFAULT_APP_SETTINGS)
     try:
         sb = get_sb()
@@ -627,7 +741,8 @@ def load_app_settings() -> dict[str, Any]:
             k = row.get("key")
             if k:
                 merged[k] = row.get("value")
-        return merged
+        _cache_set("app_settings", merged)
+        return dict(merged)
     except Exception as exc:
         print(f"[db] load_app_settings fallback: {exc}")
         with _mem_lock:
@@ -651,6 +766,7 @@ def save_app_settings(updates: dict[str, Any]) -> tuple[dict[str, Any], str]:
         storage = "memory"
         with _mem_lock:
             _mem_settings.update(updates)
+    invalidate_read_cache("app_settings")
     return load_app_settings(), storage
 
 
@@ -660,10 +776,16 @@ VALID_PLAN_STAGES = ("ideas", "making", "published")
 
 
 def list_plan_items() -> tuple[list[dict[str, Any]], str]:
+    hit, cached = _cache_get("plan_items", ttl=PLAN_CACHE_TTL)
+    if hit:
+        items, storage = cached
+        return [dict(x) for x in items], storage
     try:
         sb = get_sb()
         r = sb.table("plan_items").select("*").order("updated_at", desc=True).execute()
-        return (r.data or []), "db"
+        items = r.data or []
+        _cache_set("plan_items", (items, "db"))
+        return [dict(x) for x in items], "db"
     except Exception as exc:
         print(f"[db] list_plan_items fallback: {exc}")
         with _mem_lock:
@@ -694,11 +816,13 @@ def create_plan_item(data: dict[str, Any]) -> tuple[dict[str, Any], str]:
     try:
         sb = get_sb()
         sb.table("plan_items").insert(item).execute()
+        invalidate_read_cache("plan_items")
         return item, "db"
     except Exception as exc:
         print(f"[db] create_plan_item fallback: {exc}")
         with _mem_lock:
             _mem_plan[item["id"]] = item
+        invalidate_read_cache("plan_items")
         return item, "memory"
 
 
@@ -714,6 +838,7 @@ def update_plan_item(item_id: str, updates: dict[str, Any]) -> tuple[dict[str, A
     try:
         sb = get_sb()
         r = sb.table("plan_items").update(patch).eq("id", item_id).execute()
+        invalidate_read_cache("plan_items")
         return (r.data[0] if r.data else None), "db"
     except Exception as exc:
         print(f"[db] update_plan_item fallback: {exc}")
@@ -723,6 +848,7 @@ def update_plan_item(item_id: str, updates: dict[str, Any]) -> tuple[dict[str, A
                 return None, "memory"
             cur = {**cur, **patch}
             _mem_plan[item_id] = cur
+            invalidate_read_cache("plan_items")
             return cur, "memory"
 
 
@@ -730,21 +856,28 @@ def delete_plan_item(item_id: str) -> str:
     try:
         sb = get_sb()
         sb.table("plan_items").delete().eq("id", item_id).execute()
+        invalidate_read_cache("plan_items")
         return "db"
     except Exception as exc:
         print(f"[db] delete_plan_item fallback: {exc}")
         with _mem_lock:
             _mem_plan.pop(item_id, None)
+        invalidate_read_cache("plan_items")
         return "memory"
 
 
 # ── Dismissed Ideas ("Not interested") ────────────────────────────────────────
 
 def list_dismissed_ideas() -> set[str]:
+    hit, cached = _cache_get("dismissed_ideas")
+    if hit:
+        return set(cached)
     try:
         sb = get_sb()
         r = sb.table("dismissed_ideas").select("idea_id").execute()
-        return {row["idea_id"] for row in (r.data or []) if row.get("idea_id")}
+        out = {row["idea_id"] for row in (r.data or []) if row.get("idea_id")}
+        _cache_set("dismissed_ideas", out)
+        return set(out)
     except Exception:
         with _mem_lock:
             return set(_mem_dismissed.keys())
@@ -756,10 +889,12 @@ def dismiss_idea(idea_id: str, idea_name: str = "") -> str:
     try:
         sb = get_sb()
         sb.table("dismissed_ideas").upsert(row, on_conflict="idea_id").execute()
+        invalidate_read_cache("dismissed_ideas")
         return "db"
     except Exception:
         with _mem_lock:
             _mem_dismissed[str(idea_id)] = row
+        invalidate_read_cache("dismissed_ideas")
         return "memory"
 
 
@@ -767,10 +902,12 @@ def undismiss_idea(idea_id: str) -> str:
     try:
         sb = get_sb()
         sb.table("dismissed_ideas").delete().eq("idea_id", str(idea_id)).execute()
+        invalidate_read_cache("dismissed_ideas")
         return "db"
     except Exception:
         with _mem_lock:
             _mem_dismissed.pop(str(idea_id), None)
+        invalidate_read_cache("dismissed_ideas")
         return "memory"
 
 
@@ -786,11 +923,19 @@ def get_pacific_date_str() -> str:
 
 def get_daily_quota_spend() -> int:
     pt_date = get_pacific_date_str()
+    cache_key = f"quota:{pt_date}"
+    hit, cached = _cache_get(cache_key, ttl=QUOTA_CACHE_TTL)
+    if hit:
+        return int(cached)
     try:
         sb = get_sb()
         r = sb.table("quota_ledger").select("units_spent").eq("ledger_date", pt_date).limit(1).execute()
         if r.data:
-            return int(r.data[0].get("units_spent") or 0)
+            val = int(r.data[0].get("units_spent") or 0)
+            _cache_set(cache_key, val)
+            return val
+        _cache_set(cache_key, 0)
+        return 0
     except Exception:
         pass
     with _mem_lock:
@@ -812,6 +957,8 @@ def record_quota_spend(units: int = 1) -> int:
             "units_spent": new_val,
             "circuit_breaker_active": new_val >= 8500,
         }, on_conflict="ledger_date").execute()
+        _cache_set(f"quota:{pt_date}", new_val)
         return new_val
     except Exception:
+        invalidate_read_cache("quota:")
         return mem_val

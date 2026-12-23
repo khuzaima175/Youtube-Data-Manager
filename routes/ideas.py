@@ -52,6 +52,8 @@ def home_summary():
     settings = db.load_app_settings()
     setup_needed = not bool(channels) or not my_ch or not bool(settings.get("setup_done") or len(channels) >= 2)
 
+    ai_st = ai.status_payload()
+
     return jsonify({
         "setup_needed": setup_needed,
         "has_channels": len(channels) > 0,
@@ -71,8 +73,8 @@ def home_summary():
         "last_updated": payload.get("last_updated"),
         "channel_count": len(channels),
         "engine_mode": payload.get("engine_mode") or "lexical",
-        "ai_configured": ai.status_payload()["configured"],
-        "ai_model": ai.status_payload()["model"],
+        "ai_configured": ai_st["configured"],
+        "ai_model": ai_st["model"],
     })
 
 

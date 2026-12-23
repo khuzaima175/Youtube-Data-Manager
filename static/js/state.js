@@ -3,6 +3,7 @@
 export const state = {
   route: 'home',
   routeParams: {},
+  renderSeq: 0,
   authRequired: false,
   myChannel: null,
   channelCount: 0,

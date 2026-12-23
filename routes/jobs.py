@@ -75,7 +75,7 @@ def daily_update():
             # Grab newest uploads (1 page = 2 units per channel)
             latest = yt.fetch_videos(cid, max_videos=25)
             new_videos_saved += db.upsert_videos(cid, latest)
-            existing = db.load_videos(channel_id=cid, limit=500)
+            existing = db.load_videos(channel_id=cid, limit=500, include_embeddings=False)
             for v in existing:
                 age = ideas.days_since(v.get("published_at") or v.get("date"), now)
                 if age is not None and age <= 60:

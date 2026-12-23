@@ -13,15 +13,20 @@ const FILTERS = [
 ];
 
 export async function renderIdeas(container) {
-  renderLoading(container, 'Finding ideas from hit videos…');
+  const seq = state.renderSeq;
+  const f = state.ideasFilter;
+  const params = {
+    label: f.label,
+    q: f.q,
+    hideMade: f.hideMade,
+    includeWeak: f.includeWeak,
+  };
+  if (!api.hasCached(api.ideasUrl(params))) {
+    renderLoading(container, 'Finding ideas from hit videos…');
+  }
   try {
-    const f = state.ideasFilter;
-    const data = await api.ideas({
-      label: f.label,
-      q: f.q,
-      hideMade: f.hideMade,
-      includeWeak: f.includeWeak,
-    });
+    const data = await api.ideas(params);
+    if (seq !== state.renderSeq) return;
 
     container.innerHTML = `
       <!-- Cinema Hero Header -->
@@ -174,6 +179,7 @@ export async function renderIdeas(container) {
 
     refreshIcons();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => renderIdeas(container));
   }
 }

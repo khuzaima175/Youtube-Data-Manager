@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import csv
 import io
+import threading
 import time
 import urllib.parse
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from flask import Blueprint, Response, jsonify, request
@@ -21,8 +23,38 @@ from routes import shared
 
 bp = Blueprint("channels", __name__)
 
+_img_cache_lock = threading.Lock()
 _img_cache: dict[str, dict] = {}
 _IMG_CACHE_TTL = 60 * 60
+
+# Exact video fields needed by the Channel Page UI (strips heavy embedding/description/tags bloat).
+_CHANNEL_VIDEO_KEYS = (
+    "id",
+    "title",
+    "url",
+    "thumb",
+    "date",
+    "published_at",
+    "view_count",
+    "like_count",
+    "like_rate_pct",
+    "comment_count",
+    "duration",
+    "duration_secs",
+    "is_short",
+    "too_new",
+    "is_hit",
+    "is_early_breakout",
+    "multiplier",
+    "age_adjusted_multiplier",
+    "views_per_day",
+    "velocity_per_day",
+    "views_gained_7d",
+)
+
+
+def _slim_channel_video(v: dict) -> dict:
+    return {k: v[k] for k in _CHANNEL_VIDEO_KEYS if k in v}
 
 
 def _err(msg: str, code: int = 400):
@@ -198,9 +230,15 @@ def channel_detail(channel_id: str):
     if not ch:
         return _err("Channel not found.", 404)
 
-    vids = shared.get_channel_videos_cached(channel_id)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_vids = pool.submit(shared.get_channel_videos_cached, channel_id, False)
+        f_snaps = pool.submit(db.load_video_snapshots, 35, channel_id)
+        f_growth = pool.submit(db.load_snapshots, channel_id)
+        vids = f_vids.result()
+        snapshots = f_snaps.result()
+        growth_map = f_growth.result()
+
     usual, sample_n = ideas.compute_usual_views(vids)
-    snapshots = db.load_video_snapshots(days=35)
     annotated = ideas.annotate_videos_with_baseline(
         vids, usual, ch.get("name", ""), video_snapshots=snapshots
     )
@@ -317,14 +355,15 @@ def channel_detail(channel_id: str):
     if not top_hit_pillars:
         top_hit_pillars = [{"topic": pillar_display[k], "hits": c} for k, c in pillar_counts.most_common(6)]
 
-    growth_snapshots = db.load_snapshots().get(channel_id, [])[-30:]
+    growth_snapshots = growth_map.get(channel_id, [])[-30:]
+    slim_videos = [_slim_channel_video(v) for v in annotated]
 
     return jsonify({
         "channel": ch,
         "usual_views": usual,
         "usual_sample_size": sample_n,
-        "videos": annotated,
-        "hits": hits,
+        "videos": slim_videos,
+        "hit_count": len(hits),
         "habits": habits,
         "duration_buckets": duration_buckets,
         "format_split": {
@@ -333,7 +372,7 @@ def channel_detail(channel_id: str):
         },
         "top_hit_pillars": top_hit_pillars,
         "growth_snapshots": growth_snapshots,
-        "loaded_videos": len(annotated),
+        "loaded_videos": len(slim_videos),
     })
 
 
@@ -379,15 +418,17 @@ def img_proxy():
         return "", 403
 
     now = time.time()
-    cached = _img_cache.get(url)
-    if cached and (now - cached["ts"] < _IMG_CACHE_TTL):
-        return Response(cached["data"], mimetype=cached["mime"])
+    with _img_cache_lock:
+        cached = _img_cache.get(url)
+        if cached and (now - cached["ts"] < _IMG_CACHE_TTL):
+            return Response(cached["data"], mimetype=cached["mime"])
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "YTTracker/1.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             data = resp.read()
             mime = resp.headers.get("Content-Type", "image/jpeg").split(";")[0]
-            _img_cache[url] = {"data": data, "mime": mime, "ts": now}
+            with _img_cache_lock:
+                _img_cache[url] = {"data": data, "mime": mime, "ts": now}
             return Response(data, mimetype=mime)
     except Exception:
         return "", 404

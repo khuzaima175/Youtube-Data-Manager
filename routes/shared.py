@@ -5,8 +5,10 @@ routes/shared.py — Small shared helpers and in-memory cache for routes.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import ai
@@ -14,11 +16,13 @@ import db
 import ideas
 
 _cache_lock = threading.Lock()
+_ideas_build_lock = threading.Lock()
 _videos_cache: dict[str, dict[str, Any]] = {}
 _ideas_cache: dict[str, Any] = {"data": None, "ts": 0.0}
 _last_fallback_sync: str | None = None
 _enrich_running = False
 _enrich_last_ts = 0.0
+_warmup_started = False
 VIDEOS_CACHE_TTL = 10 * 60
 IDEAS_CACHE_TTL = 5 * 60
 ENRICH_COOLDOWN_SECS = 180
@@ -38,6 +42,7 @@ def invalidate_channel_cache(channel_id: str | None = None) -> None:
             _videos_cache.clear()
         _ideas_cache["data"] = None
         _ideas_cache["ts"] = 0.0
+    db.invalidate_read_cache()
 
 
 def _fetch_videos_fallback(channel_id: str, is_mine: bool = False) -> list[dict[str, Any]]:
@@ -60,42 +65,67 @@ def _fetch_videos_fallback(channel_id: str, is_mine: bool = False) -> list[dict[
         return []
 
 
-def get_channel_videos_cached(channel_id: str) -> list[dict[str, Any]]:
+def get_channel_videos_cached(
+    channel_id: str,
+    include_embeddings: bool = False,
+) -> list[dict[str, Any]]:
     now = time.time()
     with _cache_lock:
         en = _videos_cache.get(channel_id)
         if en and en["data"] and (now - en["ts"] < VIDEOS_CACHE_TTL):
-            return en["data"]
-    vids = db.load_videos(channel_id=channel_id, limit=1000)
+            if not include_embeddings or en.get("has_embeddings", True):
+                return en["data"]
+    vids = db.load_videos(channel_id=channel_id, limit=1000, include_embeddings=include_embeddings)
     if not vids:
         channels = db.load_channels()
         ch = next((c for c in channels if c["id"] == channel_id), None)
         vids = _fetch_videos_fallback(channel_id, is_mine=bool((ch or {}).get("is_mine")))
     with _cache_lock:
-        _videos_cache[channel_id] = {"data": vids, "ts": now}
+        # Never overwrite a full-embedding cache entry with a slim read
+        existing = _videos_cache.get(channel_id)
+        if existing and existing.get("has_embeddings") and not include_embeddings and (now - existing["ts"] < VIDEOS_CACHE_TTL):
+            return existing["data"]
+        _videos_cache[channel_id] = {
+            "data": vids,
+            "ts": now,
+            "has_embeddings": include_embeddings,
+        }
     return vids
 
 
 def set_channel_videos_cache(channel_id: str, videos: list[dict[str, Any]]) -> None:
     with _cache_lock:
-        _videos_cache[channel_id] = {"data": videos, "ts": time.time()}
+        _videos_cache[channel_id] = {"data": videos, "ts": time.time(), "has_embeddings": False}
         _ideas_cache["data"] = None
         _ideas_cache["ts"] = 0.0
 
 
-def get_videos_map(channels: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def _has_fresh_full_videos_cache(channels: list[dict[str, Any]] | None = None) -> bool:
+    now = time.time()
+    with _cache_lock:
+        if channels is None:
+            if not _videos_cache:
+                return False
+            return all(
+                en.get("data") and en.get("has_embeddings", True) and (now - en["ts"] < VIDEOS_CACHE_TTL)
+                for en in _videos_cache.values()
+            )
+        for ch in channels:
+            en = _videos_cache.get(ch["id"])
+            if not en or not en["data"] or not en.get("has_embeddings", True) or (now - en["ts"] >= VIDEOS_CACHE_TTL):
+                return False
+        return True
+
+
+def get_videos_map(
+    channels: list[dict[str, Any]],
+    preloaded_all_videos: list[dict[str, Any]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
     """Load videos for all tracked channels cleanly, falling back to YouTube API if DB videos table is absent/empty."""
     now = time.time()
-    missing = False
-    with _cache_lock:
-        for ch in channels:
-            cid = ch["id"]
-            en = _videos_cache.get(cid)
-            if not en or not en["data"] or (now - en["ts"] >= VIDEOS_CACHE_TTL):
-                missing = True
-                break
-    if missing and channels:
-        all_vids = db.load_videos(limit=15000)
+    missing = not _has_fresh_full_videos_cache(channels)
+    if (missing or preloaded_all_videos is not None) and channels:
+        all_vids = preloaded_all_videos if preloaded_all_videos is not None else db.load_videos(limit=15000, include_embeddings=True)
         grouped: dict[str, list[dict[str, Any]]] = {ch["id"]: [] for ch in channels}
         for v in all_vids:
             cid = v.get("channel_id")
@@ -115,7 +145,7 @@ def get_videos_map(channels: list[dict[str, Any]]) -> dict[str, list[dict[str, A
                     grouped[cid] = fetched
         with _cache_lock:
             for cid, vids in grouped.items():
-                _videos_cache[cid] = {"data": vids, "ts": now}
+                _videos_cache[cid] = {"data": vids, "ts": now, "has_embeddings": True}
         return grouped
 
     with _cache_lock:
@@ -227,25 +257,95 @@ def get_ideas_payload(force: bool = False) -> dict[str, Any]:
             if _ideas_cache["data"] is not None and (now - _ideas_cache["ts"] < IDEAS_CACHE_TTL):
                 return _ideas_cache["data"]
 
-    channels = db.load_channels()
-    videos_map = get_videos_map(channels)
-    dismissed = db.list_dismissed_ideas()
-    settings = db.load_app_settings()
-    ignored_words = settings.get("ignored_words") if isinstance(settings.get("ignored_words"), list) else []
-    snapshots = db.load_video_snapshots(days=35) if not os.getenv("PYTEST_CURRENT_TEST") else {}
+    # Single-flight lock so concurrent cold requests share one DB load instead of stamping Supabase.
+    with _ideas_build_lock:
+        now = time.time()
+        if not force:
+            with _cache_lock:
+                if _ideas_cache["data"] is not None and (now - _ideas_cache["ts"] < IDEAS_CACHE_TTL):
+                    return _ideas_cache["data"]
 
-    payload = ideas.build_ideas_payload(
-        channels=channels,
-        videos_by_channel=videos_map,
-        dismissed_ids=dismissed,
-        ignored_words=ignored_words,
-        video_snapshots=snapshots,
-    )
-    payload["last_updated"] = db.load_last_video_sync() or _last_fallback_sync
-    payload["channels"] = channels
-    with _cache_lock:
-        _ideas_cache["data"] = payload
-        _ideas_cache["ts"] = now
+        in_pytest = bool(os.getenv("PYTEST_CURRENT_TEST"))
+        preloaded_vids: list[dict[str, Any]] | None = None
+
+        if in_pytest:
+            channels = db.load_channels()
+            videos_map = get_videos_map(channels)
+            dismissed = db.list_dismissed_ideas()
+            settings = db.load_app_settings()
+            snapshots: dict[str, list[dict[str, Any]]] = {}
+        else:
+            need_videos = force or not _has_fresh_full_videos_cache()
+            with ThreadPoolExecutor(max_workers=5) as pool:
+                f_channels = pool.submit(db.load_channels)
+                f_dismissed = pool.submit(db.list_dismissed_ideas)
+                f_settings = pool.submit(db.load_app_settings)
+                f_snaps = pool.submit(db.load_video_snapshots, 35)
+                f_vids = pool.submit(db.load_videos, None, 15000, True) if need_videos else None
+
+                channels = f_channels.result()
+                dismissed = f_dismissed.result()
+                settings = f_settings.result()
+                snapshots = f_snaps.result()
+                if f_vids is not None:
+                    preloaded_vids = f_vids.result()
+            videos_map = get_videos_map(channels, preloaded_all_videos=preloaded_vids)
+
+        ignored_words = settings.get("ignored_words") if isinstance(settings.get("ignored_words"), list) else []
+
+        # Derive last_updated directly from loaded videos to skip an extra Supabase round-trip.
+        last_sync = None
+        for vids in videos_map.values():
+            for v in vids:
+                ts = v.get("last_synced_at")
+                if ts and (last_sync is None or ts > last_sync):
+                    last_sync = ts
+        if not last_sync:
+            last_sync = db.load_last_video_sync() or _last_fallback_sync
+
+        payload = ideas.build_ideas_payload(
+            channels=channels,
+            videos_by_channel=videos_map,
+            dismissed_ids=dismissed,
+            ignored_words=ignored_words,
+            video_snapshots=snapshots,
+        )
+        payload["last_updated"] = last_sync
+        payload["channels"] = channels
+        with _cache_lock:
+            _ideas_cache["data"] = payload
+            _ideas_cache["ts"] = time.time()
 
     _maybe_trigger_bg_enrich(channels, videos_map)
     return payload
+
+
+def start_background_warmup() -> None:
+    """Warm server caches in a daemon thread right after process boot so the first visitor sees fast loads."""
+    global _warmup_started
+    if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules or os.getenv("DISABLE_BOOT_WARMUP") == "1":
+        return
+    if not db.is_db_configured():
+        return
+    with _cache_lock:
+        if _warmup_started:
+            return
+        _warmup_started = True
+
+    def _warm():
+        try:
+            t0 = time.time()
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f1 = pool.submit(get_ideas_payload)
+                f2 = pool.submit(db.list_plan_items)
+                f3 = pool.submit(db.get_daily_quota_spend)
+                f4 = pool.submit(db.load_snapshots)
+                f1.result()
+                f2.result()
+                f3.result()
+                f4.result()
+            print(f"[shared] Boot cache warm-up complete in {(time.time() - t0):.2f}s")
+        except Exception as exc:
+            print(f"[shared] Boot cache warm-up skipped: {exc}")
+
+    threading.Thread(target=_warm, daemon=True, name="boot-warmup").start()

@@ -37,6 +37,7 @@ import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from operator import mul
 from typing import Any
 
 TOO_NEW_DAYS = 7
@@ -154,18 +155,24 @@ def _fmt_duration_short(secs: int | float | None) -> str:
 # ── Vector Math (Pure Python, Zero External Dependencies) ────────────────────
 
 def _vec_norm(v: list[float]) -> float:
-    return math.sqrt(sum(x * x for x in v))
+    return math.sqrt(sum(map(mul, v, v)))
 
 
 def cosine_similarity(a: list[float] | None, b: list[float] | None) -> float:
     if not a or not b or len(a) != len(b):
         return 0.0
-    na = _vec_norm(a)
-    nb = _vec_norm(b)
+    na = math.sqrt(sum(map(mul, a, a)))
+    nb = math.sqrt(sum(map(mul, b, b)))
     if na <= 1e-12 or nb <= 1e-12:
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    return dot / (na * nb)
+    return sum(map(mul, a, b)) / (na * nb)
+
+
+def _unit_dot(a: list[float], b: list[float]) -> float:
+    """Fast C-accelerated dot product for pre-normalized unit vectors."""
+    if len(a) != len(b):
+        return 0.0
+    return sum(map(mul, a, b))
 
 
 def _mean_vector(vecs: list[list[float]]) -> list[float] | None:
@@ -176,11 +183,16 @@ def _mean_vector(vecs: list[list[float]]) -> list[float] | None:
     aligned = [v for v in valid if len(v) == dim]
     if not aligned:
         return None
-    n = float(len(aligned))
-    centroid = [sum(v[i] for v in aligned) / n for i in range(dim)]
-    norm = _vec_norm(centroid)
+    if len(aligned) == 1:
+        v0 = aligned[0]
+        norm = math.sqrt(sum(map(mul, v0, v0)))
+        return [x / norm for x in v0] if norm > 1e-12 else list(v0)
+    inv_n = 1.0 / float(len(aligned))
+    centroid = [sum(col) * inv_n for col in zip(*aligned)]
+    norm = math.sqrt(sum(map(mul, centroid, centroid)))
     if norm > 1e-12:
-        centroid = [x / norm for x in centroid]
+        inv_norm = 1.0 / norm
+        centroid = [x * inv_norm for x in centroid]
     return centroid
 
 
@@ -188,13 +200,17 @@ def _center_and_normalize(vec: list[float] | None, mean_vec: list[float] | None)
     if not vec:
         return None
     if not mean_vec or len(vec) != len(mean_vec):
-        norm = _vec_norm(vec)
-        return [x / norm for x in vec] if norm > 1e-12 else vec
+        norm = math.sqrt(sum(map(mul, vec, vec)))
+        if norm <= 1e-12:
+            return None
+        inv_norm = 1.0 / norm
+        return [x * inv_norm for x in vec]
     centered = [a - b for a, b in zip(vec, mean_vec)]
-    norm = _vec_norm(centered)
+    norm = math.sqrt(sum(map(mul, centered, centered)))
     if norm <= 1e-12:
         return None
-    return [x / norm for x in centered]
+    inv_norm = 1.0 / norm
+    return [x * inv_norm for x in centered]
 
 
 def _compute_niche_mean_vector(all_videos: list[dict[str, Any]]) -> list[float] | None:
@@ -210,8 +226,8 @@ def _compute_niche_mean_vector(all_videos: list[dict[str, Any]]) -> list[float] 
     aligned = [v for v in vecs if len(v) == dim]
     if len(aligned) < 8:
         return None
-    n = float(len(aligned))
-    return [sum(v[i] for v in aligned) / n for i in range(dim)]
+    inv_n = 1.0 / float(len(aligned))
+    return [sum(col) * inv_n for col in zip(*aligned)]
 
 
 def _is_too_broad_topic(topic: str) -> bool:
@@ -297,18 +313,40 @@ def _video_searchable_text(v: dict[str, Any]) -> str:
     return " ".join(parts)
 
 
-def _title_has_phrase(title_tokens: set[str], title_text: str, phrase: str) -> bool:
+def _get_search_fields(v: dict[str, Any]) -> tuple[str, set[str], set[str]]:
+    """Lazily compute and cache cleaned searchable text, tokens, and stemmed tokens on a video dict."""
+    cached = v.get("_sfields")
+    if cached is not None:
+        return cached
+    searchable = _video_searchable_text(v)
+    t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
+    t_tokens = set(t_text.split())
+    t_stemmed = {_light_stem(t) for t in t_tokens}
+    fields = (t_text, t_tokens, t_stemmed)
+    v["_sfields"] = fields
+    return fields
+
+
+def _title_has_phrase(
+    title_tokens: set[str],
+    title_text: str,
+    phrase: str,
+    stemmed_title: set[str] | None = None,
+) -> bool:
     p_toks = phrase.split()
     if not p_toks:
         return False
     if len(p_toks) == 1:
-        return p_toks[0] in title_tokens or _light_stem(p_toks[0]) in {_light_stem(t) for t in title_tokens}
+        if p_toks[0] in title_tokens:
+            return True
+        st = stemmed_title if stemmed_title is not None else {_light_stem(t) for t in title_tokens}
+        return _light_stem(p_toks[0]) in st
     if phrase in title_text:
         return True
     if all(t in title_tokens for t in p_toks):
         return True
-    stemmed_title = {_light_stem(t) for t in title_tokens}
-    return all(_light_stem(t) in stemmed_title for t in p_toks)
+    st = stemmed_title if stemmed_title is not None else {_light_stem(t) for t in title_tokens}
+    return all(_light_stem(t) in st for t in p_toks)
 
 
 def _idea_id(prefix: str, key: str) -> str:
@@ -585,16 +623,17 @@ def _coverage_check(
     for v in my_videos:
         lex_hit = False
         if phrase_is_specific:
-            searchable = _video_searchable_text(v)
-            t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
-            t_tokens = set(t_text.split())
-            lex_hit = _title_has_phrase(t_tokens, t_text, phrase)
+            t_text, t_tokens, t_stemmed = _get_search_fields(v)
+            lex_hit = _title_has_phrase(t_tokens, t_text, phrase, stemmed_title=t_stemmed)
 
         sem_sim = 0.0
-        v_vec = v.get("_cvec") or v.get("embedding")
-        if cluster_centroid and v_vec:
+        v_cvec = v.get("_cvec")
+        if cluster_centroid and v_cvec:
             used_semantic = True
-            sem_sim = cosine_similarity(cluster_centroid, v_vec)
+            sem_sim = _unit_dot(cluster_centroid, v_cvec)
+        elif cluster_centroid and v.get("embedding"):
+            used_semantic = True
+            sem_sim = cosine_similarity(cluster_centroid, v["embedding"])
 
         if lex_hit or sem_sim >= coverage_threshold:
             matches.append({
@@ -711,14 +750,18 @@ def _build_semantic_clusters(
 
     clusters: list[dict[str, Any]] = []
     for h in embedded_hits:
-        vec = h.get("_cvec") or h["embedding"]
+        vec = h.get("_cvec")
+        is_unit = vec is not None
+        if not is_unit:
+            vec = _center_and_normalize(h["embedding"], None) or h["embedding"]
+            is_unit = True
         h_ai = str(h.get("ai_topic") or "").strip()
         h_ai_specific = h_ai.lower() if (h_ai and not _is_too_broad_topic(h_ai)) else None
 
         best_idx = -1
         best_sim = 0.0
         for idx, cl in enumerate(clusters):
-            sim = cosine_similarity(vec, cl["centroid"])
+            sim = _unit_dot(vec, cl["centroid"])
             if h_ai_specific and cl.get("ai_topic_key") and h_ai_specific == cl["ai_topic_key"]:
                 sim = max(sim, cluster_threshold + 0.05)
             if sim >= cluster_threshold and sim > best_sim:
@@ -829,15 +872,17 @@ def _measure_topic_attempts_and_flops(
         if not vid or vid in attempt_ids:
             continue
         is_match = False
-        v_vec = v.get("_cvec") or v.get("embedding")
-        if centroid and v_vec:
-            if cosine_similarity(centroid, v_vec) >= attempt_threshold:
-                is_match = True
+        if centroid:
+            v_cvec = v.get("_cvec")
+            if v_cvec:
+                if _unit_dot(centroid, v_cvec) >= attempt_threshold:
+                    is_match = True
+            elif v.get("embedding"):
+                if cosine_similarity(centroid, v["embedding"]) >= attempt_threshold:
+                    is_match = True
         if not is_match and phrase_is_specific:
-            searchable = _video_searchable_text(v)
-            t_text = re.sub(r"[^a-z0-9\s]+", " ", searchable.lower())
-            t_tokens = set(t_text.split())
-            if _title_has_phrase(t_tokens, t_text, phrase):
+            t_text, t_tokens, t_stemmed = _get_search_fields(v)
+            if _title_has_phrase(t_tokens, t_text, phrase, stemmed_title=t_stemmed):
                 is_match = True
         if is_match:
             attempt_ids.add(vid)
@@ -935,6 +980,9 @@ def build_ideas_payload(
         cluster_thresh = RAW_SEMANTIC_CLUSTER_THRESHOLD
         attempt_thresh = RAW_SEMANTIC_ATTEMPT_THRESHOLD
         coverage_thresh = RAW_SEMANTIC_COVERAGE_THRESHOLD
+        for v in all_annotated:
+            if v.get("embedding"):
+                v["_cvec"] = _center_and_normalize(v["embedding"], None)
 
     # 1. Gather hits & eligible long videos from OTHER channels only
     other_hits: list[dict[str, Any]] = []

@@ -11,9 +11,13 @@ const COLUMNS = [
 ];
 
 export async function renderPlan(container, updateChrome) {
-  renderLoading(container, 'Loading your plan…');
+  const seq = state.renderSeq;
+  if (!api.hasCached('/api/plan')) {
+    renderLoading(container, 'Loading your plan…');
+  }
   try {
     const data = await api.plan();
+    if (seq !== state.renderSeq) return;
     const items = data.items || [];
     const recentUploads = data.recent_uploads || [];
     const suggestedIdeas = data.suggested_ideas || [];
@@ -249,6 +253,7 @@ export async function renderPlan(container, updateChrome) {
 
     refreshIcons();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => renderPlan(container, updateChrome));
   }
 }

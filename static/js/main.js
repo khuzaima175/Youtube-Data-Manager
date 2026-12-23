@@ -73,6 +73,7 @@ function closeMobileSidebar() {
 function routeTo(route, params = {}) {
   state.route = route;
   state.routeParams = params;
+  state.renderSeq = (state.renderSeq || 0) + 1;
   setActiveNav(route);
   closeMobileSidebar();
   window.scrollTo({ top: 0, behavior: 'auto' });
@@ -173,19 +174,21 @@ function bindChrome() {
   });
 }
 
-async function boot() {
+function boot() {
   setNavigator(routeTo);
   bindChrome();
   refreshIcons();
 
-  try {
-    const auth = await api.authStatus();
-    state.authRequired = Boolean(auth.auth_required);
-    const signOutBtn = document.getElementById('btnSignOut');
-    if (signOutBtn) signOutBtn.hidden = !state.authRequired;
-  } catch {
-    // Ignore and let /api/home handle auth redirect
-  }
+  // Run auth status check in parallel with /api/home to eliminate the startup waterfall.
+  api.authStatus()
+    .then((auth) => {
+      state.authRequired = Boolean(auth.auth_required);
+      const signOutBtn = document.getElementById('btnSignOut');
+      if (signOutBtn) signOutBtn.hidden = !state.authRequired;
+    })
+    .catch(() => {
+      // Ignore and let /api/home handle auth redirect
+    });
 
   routeTo('home');
 }

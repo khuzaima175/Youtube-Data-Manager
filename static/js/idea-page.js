@@ -129,9 +129,14 @@ function renderDemandHtml(demand) {
 }
 
 export async function renderIdeaPage(container, ideaId) {
-  renderLoading(container, 'Loading proof videos & signals for this idea…');
+  const seq = state.renderSeq;
+  const ideaUrl = `/api/ideas/${encodeURIComponent(ideaId)}`;
+  if (!api.hasCached(ideaUrl)) {
+    renderLoading(container, 'Loading proof videos & signals for this idea…');
+  }
   try {
     const data = await api.idea(ideaId);
+    if (seq !== state.renderSeq) return;
     const idea = data.idea;
     const cov = idea.coverage || {};
     const models = data.models || [
@@ -518,6 +523,7 @@ export async function renderIdeaPage(container, ideaId) {
 
     refreshIcons();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => navigate('ideas'));
   }
 }

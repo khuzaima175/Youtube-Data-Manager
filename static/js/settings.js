@@ -1,13 +1,17 @@
 // settings.js — Warm Obsidian 3-section Settings: My channel, AI (optional), Advanced.
 
 import { api } from './api.js';
-import { navigate } from './state.js';
+import { navigate, state } from './state.js';
 import { esc, refreshIcons, renderDropdown, renderError, renderLoading, toast, wireDropdown } from './ui.js';
 
 export async function renderSettings(container, updateChrome) {
-  renderLoading(container, 'Loading settings…');
+  const seq = state.renderSeq;
+  if (!api.hasCached('/api/settings')) {
+    renderLoading(container, 'Loading settings…');
+  }
   try {
     const data = await api.settings();
+    if (seq !== state.renderSeq) return;
     const ai = data.ai || {};
     const channels = data.channels || [];
     let selectedMyChannel = (channels.find((c) => c.is_mine) || channels[0] || {}).id || '';
@@ -167,6 +171,7 @@ export async function renderSettings(container, updateChrome) {
 
     refreshIcons();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => renderSettings(container, updateChrome));
   }
 }

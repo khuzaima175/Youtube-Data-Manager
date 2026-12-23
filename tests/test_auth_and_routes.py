@@ -153,3 +153,60 @@ def test_plan_crud_and_dismiss(monkeypatch):
         deleted = client.delete("/api/plan/p1")
         assert deleted.status_code == 200
         assert len(client.get("/api/plan").get_json()["items"]) == 0
+
+
+def test_channel_detail_strips_bloat_and_gzip_compresses(monkeypatch):
+    import gzip
+    import json
+
+    monkeypatch.delenv("APP_PASSWORD", raising=False)
+    client = app_module.create_app().test_client()
+
+    fake_channels = [{"id": "UC123", "name": "Test CAD", "is_mine": False, "subscribers_raw": 10000}]
+    fake_videos = [
+        {
+            "id": f"vid{i}",
+            "channel_id": "UC123",
+            "title": f"Sheet Metal Tutorial Part {i}",
+            "description": "A very long description " * 30,
+            "tags": ["cad", "solidworks", "sheet metal"],
+            "published_at": "2025-06-01T00:00:00Z",
+            "date": "2025-06-01",
+            "url": f"https://www.youtube.com/watch?v=vid{i}",
+            "thumb": f"https://i.ytimg.com/vi/vid{i}/hqdefault.jpg",
+            "duration_secs": 600,
+            "view_count": 10000 if i == 0 else 2000,
+            "views_raw": 10000 if i == 0 else 2000,
+            "like_count": 200,
+            "comment_count": 15,
+            "is_short": False,
+            "embedding": [0.123456] * 768,
+        }
+        for i in range(10)
+    ]
+
+    with patch("routes.channels.db.load_channels", return_value=fake_channels), \
+         patch("routes.channels.shared.get_channel_videos_cached", return_value=fake_videos), \
+         patch("routes.channels.db.load_video_snapshots", return_value={}), \
+         patch("routes.channels.db.load_snapshots", return_value={}):
+        r = client.get("/api/channels/UC123/detail")
+        assert r.status_code == 200
+        body = r.get_json()
+        assert "hits" not in body
+        assert body["hit_count"] == 1
+        assert len(body["videos"]) == 10
+        v0 = body["videos"][0]
+        assert "embedding" not in v0
+        assert "description" not in v0
+        assert "tags" not in v0
+        assert v0["is_hit"] is True
+        assert v0["multiplier"] == 5.0
+
+        # Verify gzip compression when client sends Accept-Encoding: gzip
+        rg = client.get("/api/channels/UC123/detail", headers={"Accept-Encoding": "gzip"})
+        assert rg.status_code == 200
+        assert rg.headers.get("Content-Encoding") == "gzip"
+        assert len(rg.data) < len(r.data)
+        decoded = json.loads(gzip.decompress(rg.data).decode("utf-8"))
+        assert decoded["hit_count"] == 1
+        assert len(decoded["videos"]) == 10

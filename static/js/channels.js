@@ -42,9 +42,13 @@ let _viewMode = 'table';
 let _chSortBy = 'subs';
 
 export async function renderChannels(container, updateChrome) {
-  renderLoading(container, 'Loading tracked channels…');
+  const seq = state.renderSeq;
+  if (!api.hasCached('/api/channels')) {
+    renderLoading(container, 'Loading tracked channels…');
+  }
   try {
     const data = await api.channels();
+    if (seq !== state.renderSeq) return;
     const rawChannels = data.channels || [];
     if (updateChrome) updateChrome({ channelCount: rawChannels.length });
 
@@ -306,6 +310,7 @@ export async function renderChannels(container, updateChrome) {
 
     drawList();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => renderChannels(container, updateChrome));
   }
 }
@@ -387,12 +392,19 @@ export function openAddChannelModal(onAdded) {
 }
 
 export async function renderChannelPage(container, channelId) {
-  renderLoading(container, 'Loading channel page…');
+  const seq = state.renderSeq;
+  const detailUrl = `/api/channels/${encodeURIComponent(channelId)}/detail`;
+  if (!api.hasCached(detailUrl)) {
+    renderLoading(container, 'Loading channel page…');
+  }
   try {
     const data = await api.channelDetail(channelId);
+    if (seq !== state.renderSeq) return;
     const ch = data.channel;
     const allVideos = data.videos || [];
-    const allHits = data.hits || [];
+    const allHits = data.hits || allVideos
+      .filter((v) => v.is_hit)
+      .sort((a, b) => (Number(b.multiplier) || 0) - (Number(a.multiplier) || 0));
 
     let activeTab = 'videos';
     let activeChart = 'perf'; // 'perf' | 'growth'
@@ -1000,6 +1012,7 @@ export async function renderChannelPage(container, channelId) {
 
     draw();
   } catch (err) {
+    if (seq !== state.renderSeq) return;
     renderError(container, err.message, () => navigate('channels'));
   }
 }

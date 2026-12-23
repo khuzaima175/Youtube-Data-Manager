@@ -4,6 +4,7 @@ app.py — YT Tracker Flask application factory and auth gate.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 from datetime import timedelta
@@ -20,6 +21,15 @@ from routes import ideas as ideas_routes
 from routes import jobs as jobs_routes
 from routes import plan as plan_routes
 from routes import settings as settings_routes
+from routes import shared as shared_routes
+
+_GZIP_MIN_BYTES = 512
+_GZIP_MIME_PREFIXES = (
+    "application/json",
+    "application/javascript",
+    "text/",
+    "image/svg+xml",
+)
 
 
 def _build_secret_key() -> str:
@@ -50,13 +60,31 @@ def create_app() -> Flask:
     CORS(app, origins=origins, supports_credentials=True)
 
     @app.after_request
-    def _utf8_headers(response):
+    def _utf8_and_gzip(response):
         ct = response.content_type or ""
         if ("javascript" in ct or "css" in ct) and "charset" not in ct:
             base = ct.split(";")[0].strip()
             response.content_type = f"{base}; charset=utf-8"
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
+
+        if (
+            response.status_code == 200
+            and not response.direct_passthrough
+            and "Content-Encoding" not in response.headers
+            and "gzip" in (request.headers.get("Accept-Encoding") or "").lower()
+            and any(ct.startswith(p) for p in _GZIP_MIME_PREFIXES)
+        ):
+            raw = response.get_data()
+            if len(raw) >= _GZIP_MIN_BYTES:
+                compressed = gzip.compress(raw, compresslevel=5)
+                if len(compressed) < len(raw):
+                    response.set_data(compressed)
+                    response.headers["Content-Encoding"] = "gzip"
+                    response.headers["Content-Length"] = str(len(compressed))
+                    vary = response.headers.get("Vary", "")
+                    if "accept-encoding" not in vary.lower():
+                        response.headers["Vary"] = f"{vary}, Accept-Encoding" if vary else "Accept-Encoding"
         return response
 
     @app.before_request
@@ -92,6 +120,7 @@ def create_app() -> Flask:
     def index():
         return send_from_directory(app.static_folder, "index.html")
 
+    shared_routes.start_background_warmup()
     return app
 
 
