@@ -484,7 +484,8 @@ export async function renderChannelPage(container, channelId) {
             const likesTxt = Number(v.like_count) > 0
               ? `${fmtNum(v.like_count)} likes${Number(v.like_rate_pct) > 0 ? ` (${v.like_rate_pct}%)` : ''}`
               : '';
-            const cmtsTxt = Number(v.comment_count) > 0 ? `${fmtNum(v.comment_count)} comments` : '';
+            const cmtsNum = Number(v.comment_count) || 0;
+            const cmtsTxt = cmtsNum > 0 ? `${fmtNum(cmtsNum)} ${cmtsNum === 1 ? 'comment' : 'comments'}` : '';
             const rightTop = v.is_early_breakout
               ? `${v.multiplier.toFixed(1)}× breakout`
               : (v.too_new ? 'Too new' : (v.multiplier != null ? `${v.multiplier.toFixed(1)}× usual` : (v.is_short ? 'Short' : '—')));
@@ -504,10 +505,10 @@ export async function renderChannelPage(container, channelId) {
                     ${vpd ? `<span class="meta-chip">${esc(vpd)}</span>` : ''}
                     ${v7 ? `<span class="meta-chip good">${esc(v7)}</span>` : ''}
                     ${likesTxt ? `<span class="meta-chip">${esc(likesTxt)}</span>` : ''}
-                    ${cmtsTxt ? `<span>${esc(cmtsTxt)}</span>` : ''}
-                    <span>· ${esc(fmtDateShort(v.date))}</span>
-                    ${v.is_short ? '<span>· Short</span>' : ''}
-                    ${v.too_new && !v.is_early_breakout ? '<span>· Too new</span>' : ''}
+                    ${cmtsTxt ? `<span class="meta-chip">${esc(cmtsTxt)}</span>` : ''}
+                    <span class="meta-chip">${esc(fmtDateShort(v.date))}</span>
+                    ${v.is_short ? '<span class="meta-chip">Short</span>' : ''}
+                    ${v.too_new && !v.is_early_breakout ? '<span class="meta-chip">Too new</span>' : ''}
                   </div>
                 </div>
                 <div class="proof-mult-col">

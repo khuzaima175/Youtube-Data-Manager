@@ -308,6 +308,8 @@
   font-size: 12px;
   font-weight: 500;
   color: var(--text-3);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .proof-dot::before {
@@ -760,6 +762,8 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .toolbar-search {
@@ -789,9 +793,18 @@
   align-items: center;
   gap: 2px;
   padding: 3px;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   border-radius: var(--radius);
   background: #0b0b0f;
   border: 1px solid var(--border);
+}
+
+.seg-group::-webkit-scrollbar {
+  display: none;
 }
 
 .seg-btn {
@@ -807,6 +820,7 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: all 130ms var(--ease);
 }
 
@@ -834,4 +848,63 @@
   .toast { bottom: 78px; }
   .toolbar-search .input { width: 100%; }
   .toolbar-search { flex: 1; min-width: 160px; }
+}
+
+@media (max-width: 640px) {
+  .studio-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px;
+    gap: 10px;
+  }
+  .toolbar-left, .toolbar-right {
+    width: 100%;
+  }
+  .toolbar-search {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+  .seg-group {
+    display: flex;
+    width: 100%;
+  }
+  .toolbar-right .dd-wrap {
+    flex: 1;
+    min-width: 0;
+  }
+  .toolbar-right .dd-trigger {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .toolbar-right .dd-menu {
+    left: 0;
+    right: auto;
+    min-width: min(232px, calc(100vw - 56px));
+    max-width: calc(100vw - 44px);
+  }
+  .tabs {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 2px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab-btn {
+    flex: 1 0 auto;
+    justify-content: center;
+    white-space: nowrap;
+    padding: 6.5px 8.5px;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .dd-menu {
+    z-index: 65;
+    min-width: min(232px, calc(100vw - 56px));
+    max-width: calc(100vw - 44px);
+    max-height: min(260px, 40vh);
+  }
 }
