@@ -305,7 +305,7 @@ code {
   top: 0;
   z-index: 30;
   height: var(--topbar-h);
-  padding: 0 28px;
+  padding: 0 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -378,7 +378,7 @@ code {
   width: 100%;
   max-width: var(--max-w);
   margin: 0 auto;
-  padding: 26px 28px 64px;
+  padding: 28px 34px 72px;
   flex: 1;
 }
 
@@ -465,6 +465,11 @@ code {
 .mobile-tab.active { color: var(--accent); font-weight: 600; }
 
 /* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 1200px) {
+  .topbar { padding: 0 22px; }
+  .main { padding: 24px 22px 64px; }
+}
+
 @media (max-width: 900px) {
   .sidebar { transform: translateX(-100%); }
   .sidebar.open { transform: translateX(0); box-shadow: var(--shadow-lg); }

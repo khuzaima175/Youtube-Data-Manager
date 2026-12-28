@@ -35,10 +35,12 @@ _CHANNEL_VIDEO_KEYS = (
     "thumb",
     "date",
     "published_at",
+    "age_days",
     "view_count",
     "like_count",
     "like_rate_pct",
     "comment_count",
+    "comment_rate_pct",
     "duration",
     "duration_secs",
     "is_short",
@@ -49,6 +51,7 @@ _CHANNEL_VIDEO_KEYS = (
     "age_adjusted_multiplier",
     "views_per_day",
     "velocity_per_day",
+    "velocity_multiplier",
     "views_gained_7d",
 )
 

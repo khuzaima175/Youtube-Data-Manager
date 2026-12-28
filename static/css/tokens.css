@@ -52,7 +52,7 @@
   /* Layout */
   --sidebar-w: 242px;
   --topbar-h: 58px;
-  --max-w: 1200px;
+  --max-w: 1600px;
 
   /* Motion */
   --ease: cubic-bezier(0.2, 0, 0, 1);

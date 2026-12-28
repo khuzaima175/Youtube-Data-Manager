@@ -67,3 +67,14 @@ Instead of a fake 0–100 score, the Title Checker shows 5 plain checks:
 5. No ALL CAPS shouting or too many symbols.
 
 It also shows an approximate phone preview and real Hit titles on the same topic.
+
+## 7. Channel & Video Analytics Metrics
+
+Every tracked channel page calculates honest, transparent metrics from its loaded videos and channel stats:
+
+- **Views / Sub (%):** a channel's **usual views ÷ subscribers × 100**, showing how actively its audience watches typical uploads (15%+ is highlighted as strong audience health).
+- **Hit Rate (2×):** percentage of eligible long videos (7+ days old, plus early breakouts) that reached at least **2× usual views**.
+- **Daily Pace (`views/day`):** lifetime views divided by video age in days, alongside **age-adjusted pace** (`× age pace`) so newer and older uploads can be compared fairly.
+- **Engagement Rate (%):** combined **(likes + comments) ÷ views × 100**, shown alongside individual **like rate (%)**, **comment rate (%)**, and each video's **delta vs. channel average** (`+ / - vs avg`).
+- **Cadence & Length:** recent long-video upload pace (**uploads / month** across up to the last 20 long videos) plus average long-video length and long vs. Shorts counts.
+- **Filtered Slice Summary:** whenever you filter by Long/Shorts/Hits or search titles, the video list shows the live **median views**, **average engagement**, and **hit count** for the matching videos.

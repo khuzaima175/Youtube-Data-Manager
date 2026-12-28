@@ -424,6 +424,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  flex: 1;
 }
 
 .hit-card-title {
@@ -548,6 +549,484 @@
   color: #34d399;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* ── Channel Page KPI Strip (6 Spacious Cards) ───────────────────────────── */
+.ch-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.ch-kpi-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 160ms var(--ease), background 160ms var(--ease);
+}
+
+.ch-kpi-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.ch-kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ch-kpi-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+  color: var(--text-3);
+}
+
+.ch-kpi-icon {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+  flex-shrink: 0;
+}
+
+.ch-kpi-icon svg { width: 13px; height: 13px; }
+.ch-kpi-icon.good { color: #34d399; background: var(--good-soft); border-color: rgba(16, 185, 129, 0.25); }
+.ch-kpi-icon.warm { color: #ff6b63; background: var(--accent-soft); border-color: rgba(255, 59, 48, 0.25); }
+.ch-kpi-icon.amber { color: #fbbf24; background: var(--warn-soft); border-color: rgba(245, 158, 11, 0.25); }
+
+.ch-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ch-kpi-val .ch-kpi-unit {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-3);
+  margin-left: 3px;
+}
+
+.ch-kpi-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+
+/* ── Channel Videos Breathable Studio Analytics List ─────────────────────── */
+.vid-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 0 4px;
+}
+
+.vid-slice-stats {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.vid-slice-stats strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.vid-table-head {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 128px 118px 118px 124px 150px;
+  gap: 20px;
+  align-items: center;
+  padding: 0 20px 10px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.vid-col-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 3px 0;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color 130ms var(--ease);
+  white-space: nowrap;
+}
+
+.vid-col-sort.num {
+  justify-content: flex-end;
+  margin-left: auto;
+}
+
+.vid-col-sort:hover { color: var(--text-2); }
+.vid-col-sort.active { color: var(--text); }
+.vid-col-sort svg { width: 12px; height: 12px; color: var(--accent); }
+
+.vid-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vid-row {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 128px 118px 118px 124px 150px;
+  gap: 20px;
+  align-items: center;
+  padding: 15px 20px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  transition: border-color 160ms var(--ease), background 160ms var(--ease), transform 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+
+.vid-row:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+
+.vid-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.vid-thumb-wrap {
+  position: relative;
+  width: 156px;
+  aspect-ratio: 16 / 9;
+  border-radius: 9px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: #0b0b0e;
+  border: 1px solid var(--border);
+}
+
+.vid-thumb-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 240ms var(--ease);
+}
+
+.vid-row:hover .vid-thumb-wrap img {
+  transform: scale(1.03);
+}
+
+.vid-short-tag {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(8, 8, 10, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--text-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.vid-info {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vid-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.vid-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.vid-date-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.vid-date-txt svg {
+  width: 12.5px;
+  height: 12.5px;
+  opacity: 0.7;
+}
+
+.vid-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vid-tag.good {
+  background: var(--good-soft);
+  border-color: rgba(16, 185, 129, 0.28);
+  color: #34d399;
+}
+
+.vid-tag.warn {
+  background: var(--warn-soft);
+  border-color: rgba(245, 158, 11, 0.28);
+  color: #fbbf24;
+}
+
+.vid-stats-grid {
+  display: contents;
+}
+
+.vid-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.vid-stat-label {
+  display: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-3);
+}
+
+.vid-stat-val {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.vid-stat-val.primary {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+.vid-stat-val.good { color: #34d399; }
+.vid-stat-val.muted-val { color: var(--text-3); font-weight: 500; }
+
+.vid-stat-sub {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+  line-height: 1.25;
+}
+
+.vid-stat-sub.good { color: rgba(52, 211, 153, 0.85); }
+
+.vid-perf-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 11px;
+  border-radius: var(--radius-full);
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+}
+
+.vid-perf-pill.hit {
+  background: var(--good-soft);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: #34d399;
+}
+
+.vid-perf-pill.breakout {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.2), rgba(245, 158, 11, 0.16));
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+
+.vid-perf-pill.above {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: var(--text);
+}
+
+.vid-perf-pill.below {
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-3);
+  font-weight: 600;
+}
+
+.hits-grid.channel-hits-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.hit-stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: auto;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.038);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.hit-stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hit-stat-cell:not(:first-child) {
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.hit-stat-num {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.hit-stat-num.good {
+  color: #34d399;
+}
+
+.hit-stat-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+}
+
+@media (max-width: 1380px) {
+  .ch-kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .hits-grid.channel-hits-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 1240px) {
+  .vid-table-head,
+  .vid-row {
+    grid-template-columns: minmax(260px, 1fr) 118px 108px 108px 138px;
+    gap: 14px;
+  }
+  .vid-col-eng { display: none; }
+}
+
+@media (max-width: 960px) {
+  .vid-table-head { display: none; }
+  .vid-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    padding: 15px 16px;
+  }
+  .vid-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  .vid-col-eng { display: flex; }
+  .vid-stat {
+    align-items: flex-start;
+    text-align: left;
+  }
+  .vid-stat-label { display: block; }
+}
+
+@media (max-width: 720px) {
+  .ch-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .ch-kpi-card { padding: 13px 14px; }
+  .ch-kpi-val { font-size: 19px; }
+  .hits-grid.channel-hits-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .vid-thumb-wrap { width: 120px; }
+  .vid-title { font-size: 14px; }
+  .vid-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 14px;
+  }
+  .vid-stat-perf {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .vid-stat-perf .vid-stat-label { display: none; }
+  .hits-grid.channel-hits-grid { grid-template-columns: 1fr; }
 }
 
 /* ── Compact Weekday Mini-Bar Grid (Analytics & Habits) ──────────────────── */

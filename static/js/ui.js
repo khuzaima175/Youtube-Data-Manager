@@ -30,8 +30,9 @@ export function fmtAgo(iso) {
   if (hrs < 24) return `${hrs}h ago`;
   const days = Math.floor(hrs / 24);
   if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  return `${months}mo ago`;
+  if (days < 365) return `${Math.max(1, Math.floor(days / 30))}mo ago`;
+  const yrs = (days / 365).toFixed(1).replace(/\.0$/, '');
+  return `${yrs}y ago`;
 }
 
 export function fmtDateShort(iso) {
@@ -39,6 +40,16 @@ export function fmtDateShort(iso) {
   const dt = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
   if (Number.isNaN(dt.getTime())) return iso;
   return dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function fmtDateSmart(iso) {
+  if (!iso) return '—';
+  const dt = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  const sameYear = dt.getUTCFullYear() === new Date().getUTCFullYear();
+  return dt.toLocaleDateString('en-US', sameYear
+    ? { month: 'short', day: 'numeric', timeZone: 'UTC' }
+    : { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }
 
 export function refreshIcons() {
