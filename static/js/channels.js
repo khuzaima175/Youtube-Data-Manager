@@ -41,6 +41,7 @@ const HITS_SORT_ITEMS = [
 
 let _viewMode = 'table';
 let _chSortBy = 'subs';
+let _vidViewMode = 'cards';
 
 export async function renderChannels(container, updateChrome) {
   const seq = state.renderSeq;
@@ -575,7 +576,7 @@ export async function renderChannelPage(container, channelId) {
         `;
       };
 
-      mountEl.innerHTML = shown.length ? `
+      const renderListMarkup = () => `
         <div class="vid-table-head">
           ${colBtn('date', 'Video & Upload Date', false)}
           ${colBtn('views', 'Views')}
@@ -684,8 +685,18 @@ export async function renderChannelPage(container, channelId) {
             `;
           }).join('')}
         </div>
+      `;
+
+      const renderCardsMarkup = () => `
+        <div class="hits-grid channel-hits-grid">
+          ${shown.map((v) => renderVideoCard(v)).join('')}
+        </div>
+      `;
+
+      mountEl.innerHTML = shown.length ? `
+        ${_vidViewMode === 'list' ? renderListMarkup() : renderCardsMarkup()}
         ${filtered.length > shown.length ? `
-          <div class="row" style="justify-content:center;gap:10px;margin-top:18px">
+          <div class="row" style="justify-content:center;gap:10px;margin-top:20px">
             <button type="button" class="btn" id="btnLoadMoreVids">Show 60 more (${filtered.length - shown.length} left)</button>
             <button type="button" class="btn btn-text" id="btnShowAllVids">Show all ${filtered.length}</button>
           </div>
@@ -719,6 +730,72 @@ export async function renderChannelPage(container, channelId) {
       refreshIcons();
     }
 
+    function renderVideoCard(v) {
+      const views = Number(v.view_count) || 0;
+      const likes = Number(v.like_count) || 0;
+      const cmts = Number(v.comment_count) || 0;
+      const likeRate = Number(v.like_rate_pct) || (views > 0 && likes > 0 ? Number(((likes / views) * 100).toFixed(2)) : 0);
+      const cmtRate = Number(v.comment_rate_pct) || (views > 0 && cmts > 0 ? Number(((cmts / views) * 100).toFixed(2)) : 0);
+      const eng = calcEngagementPct(v);
+      const likeGood = avgLikeRateNum != null && likeRate >= avgLikeRateNum * 1.1;
+      const engGood = avgEngRateNum != null && eng >= avgEngRateNum + 0.25;
+      const v7 = v.views_gained_7d ? `+${fmtNum(v.views_gained_7d)} / 7d` : '';
+
+      let pillText = '';
+      let pillCls = 'is-below';
+      if (v.is_early_breakout && v.multiplier != null) {
+        pillText = `${v.multiplier.toFixed(1)}× breakout`;
+        pillCls = 'is-breakout';
+      } else if (v.too_new) {
+        pillText = 'Too new';
+        pillCls = 'is-below';
+      } else if (v.multiplier != null) {
+        pillText = `${v.multiplier.toFixed(1)}× usual`;
+        pillCls = v.is_hit ? 'is-hit' : (v.multiplier >= 1.0 ? 'is-above' : 'is-below');
+      } else if (v.is_short) {
+        pillText = 'Short';
+        pillCls = 'is-below';
+      }
+
+      const agePace = (!v.too_new && v.age_adjusted_multiplier != null && v.multiplier != null && Math.abs(v.age_adjusted_multiplier - v.multiplier) >= 0.3)
+        ? `${v.age_adjusted_multiplier.toFixed(1)}× pace`
+        : '';
+
+      return `
+        <a class="hit-card" href="${esc(v.url)}" target="_blank" rel="noopener">
+          <div class="hit-thumb-wrap">
+            <img src="${esc(v.thumb || thumbFallback(v.id))}" alt="${esc(v.title)}" loading="lazy" />
+            ${pillText ? `<span class="hit-mult-pill ${pillCls}">${esc(pillText)}</span>` : ''}
+            ${v.duration ? `<span class="proof-dur-pill">${esc(v.duration)}</span>` : ''}
+          </div>
+          <div class="hit-card-body">
+            <div class="hit-card-title" title="${esc(v.title)}">${esc(v.title)}</div>
+            <div class="hit-card-meta-row">
+              <span>${esc(fmtDateSmart(v.date))} · ${esc(fmtAgo(v.published_at || v.date))}</span>
+              ${v7 ? `<span class="vid-tag good" style="padding:1px 7px;font-size:11px">${esc(v7)}</span>` : (agePace ? `<span title="Age-adjusted pace">${esc(agePace)}</span>` : '')}
+            </div>
+            <div class="hit-stat-row">
+              <div class="hit-stat-cell" title="Total views & lifetime daily pace">
+                <span class="hit-stat-lbl">Views</span>
+                <span class="hit-stat-num">${fmtNum(views)}</span>
+                <span class="hit-stat-sub">${v.views_per_day ? `${fmtNum(v.views_per_day)}/d` : '—'}</span>
+              </div>
+              <div class="hit-stat-cell" title="Likes & like-to-view rate">
+                <span class="hit-stat-lbl">Likes</span>
+                <span class="hit-stat-num ${likes > 0 ? '' : 'muted-val'}">${likes > 0 ? fmtNum(likes) : '—'}</span>
+                <span class="hit-stat-sub ${likeGood ? 'good' : ''}">${likeRate > 0 ? `${likeRate.toFixed(2)}%` : '—'}</span>
+              </div>
+              <div class="hit-stat-cell" title="${cmtRate > 0 ? `${cmtRate.toFixed(2)}% comment rate · ` : ''}${eng > 0 ? `${eng.toFixed(2)}% total engagement` : 'Comments'}">
+                <span class="hit-stat-lbl">Comments</span>
+                <span class="hit-stat-num ${cmts > 0 ? '' : 'muted-val'}">${cmts > 0 ? fmtNum(cmts) : '—'}</span>
+                <span class="hit-stat-sub ${engGood ? 'good' : ''}">${eng > 0 ? `${eng.toFixed(1)}% eng.` : '—'}</span>
+              </div>
+            </div>
+          </div>
+        </a>
+      `;
+    }
+
     function draw() {
       let tabBody = '';
       if (activeTab === 'videos') {
@@ -742,6 +819,14 @@ export async function renderChannelPage(container, channelId) {
                 <i data-lucide="${sortDir === 'desc' ? 'arrow-down-wide-narrow' : 'arrow-up-narrow-wide'}"></i>
                 <span>${sortDir === 'desc' ? 'High → Low' : 'Low → High'}</span>
               </button>
+              <div class="seg-group" aria-label="Video layout">
+                <button type="button" class="seg-btn ${_vidViewMode === 'cards' ? 'active' : ''}" data-vid-view="cards" title="Card grid layout">
+                  <i data-lucide="layout-grid" style="width:13px;height:13px"></i> Cards
+                </button>
+                <button type="button" class="seg-btn ${_vidViewMode === 'list' ? 'active' : ''}" data-vid-view="list" title="Compact table layout">
+                  <i data-lucide="list" style="width:13px;height:13px"></i> List
+                </button>
+              </div>
             </div>
           </div>
           <div class="vid-summary-bar">
@@ -768,39 +853,7 @@ export async function renderChannelPage(container, channelId) {
             </div>
           </div>
           <div class="hits-grid channel-hits-grid">
-            ${sortedHits.map((h) => {
-              const eng = calcEngagementPct(h);
-              const engGood = avgEngRateNum != null && eng >= avgEngRateNum + 0.25;
-              return `
-                <a class="hit-card" href="${esc(h.url)}" target="_blank" rel="noopener">
-                  <div class="hit-thumb-wrap">
-                    <img src="${esc(h.thumb || thumbFallback(h.id))}" alt="${esc(h.title)}" loading="lazy" />
-                    <span class="hit-mult-pill">${h.multiplier.toFixed(1)}× usual</span>
-                    ${h.duration ? `<span class="proof-dur-pill">${esc(h.duration)}</span>` : ''}
-                  </div>
-                  <div class="hit-card-body">
-                    <div class="hit-card-title" title="${esc(h.title)}">${esc(h.title)}</div>
-                    <div class="hit-card-meta">
-                      ${esc(fmtDateSmart(h.date))} · ${esc(fmtAgo(h.published_at || h.date))}
-                    </div>
-                    <div class="hit-stat-row">
-                      <div class="hit-stat-cell">
-                        <span class="hit-stat-num">${fmtNum(h.view_count)}</span>
-                        <span class="hit-stat-lbl">Views</span>
-                      </div>
-                      <div class="hit-stat-cell">
-                        <span class="hit-stat-num">${h.views_per_day ? `${fmtNum(h.views_per_day)}/d` : '—'}</span>
-                        <span class="hit-stat-lbl">Pace</span>
-                      </div>
-                      <div class="hit-stat-cell">
-                        <span class="hit-stat-num ${engGood ? 'good' : ''}">${eng > 0 ? `${eng.toFixed(1)}%` : '—'}</span>
-                        <span class="hit-stat-lbl">Eng.</span>
-                      </div>
-                    </div>
-                  </div>
-                </a>
-              `;
-            }).join('')}
+            ${sortedHits.map((h) => renderVideoCard(h)).join('')}
           </div>
         ` : `<div class="card"><p class="muted">No videos reached 2× usual views (${data.usual_views ? fmtNum(data.usual_views) : '—'}) yet.</p></div>`;
       } else {
@@ -1084,6 +1137,14 @@ export async function renderChannelPage(container, channelId) {
           btn.innerHTML = `<i data-lucide="${sortDir === 'desc' ? 'arrow-down-wide-narrow' : 'arrow-up-narrow-wide'}"></i><span>${sortDir === 'desc' ? 'High → Low' : 'Low → High'}</span>`;
           refreshIcons();
           renderVideoListInto(listMount, summaryEl, sliceEl);
+        });
+
+        container.querySelectorAll('[data-vid-view]').forEach((b) => {
+          b.addEventListener('click', () => {
+            _vidViewMode = b.dataset.vidView;
+            container.querySelectorAll('[data-vid-view]').forEach((c) => c.classList.toggle('active', c.dataset.vidView === _vidViewMode));
+            renderVideoListInto(listMount, summaryEl, sliceEl);
+          });
         });
       }
 

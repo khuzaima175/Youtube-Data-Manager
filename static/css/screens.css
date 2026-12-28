@@ -408,7 +408,7 @@
   position: absolute;
   top: 10px;
   left: 10px;
-  padding: 4px 9px;
+  padding: 4px 10px;
   border-radius: var(--radius-full);
   background: rgba(8, 8, 10, 0.86);
   backdrop-filter: blur(8px);
@@ -419,11 +419,33 @@
   font-variant-numeric: tabular-nums;
 }
 
+.hit-mult-pill.is-hit {
+  background: rgba(6, 28, 20, 0.88);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #34d399;
+}
+
+.hit-mult-pill.is-breakout {
+  background: rgba(6, 28, 20, 0.90);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fde68a;
+}
+
+.hit-mult-pill.is-above {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.hit-mult-pill.is-below {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
 .hit-card-body {
-  padding: 14px 16px 16px;
+  padding: 15px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   flex: 1;
 }
 
@@ -926,9 +948,9 @@
   gap: 8px;
   padding: 10px 12px;
   margin-top: auto;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.038);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.042);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   font-variant-numeric: tabular-nums;
 }
 
@@ -940,15 +962,24 @@
 }
 
 .hit-stat-cell:not(:first-child) {
-  padding-left: 8px;
+  padding-left: 9px;
   border-left: 1px solid var(--border);
 }
 
+.hit-stat-lbl {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  line-height: 1.2;
+}
+
 .hit-stat-num {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--text);
-  line-height: 1.2;
+  line-height: 1.25;
   white-space: nowrap;
 }
 
@@ -956,13 +987,31 @@
   color: #34d399;
 }
 
-.hit-stat-lbl {
-  font-size: 10.5px;
-  font-weight: 600;
+.hit-stat-num.muted-val {
   color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 600;
+}
+
+.hit-stat-sub {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
   line-height: 1.2;
+  white-space: nowrap;
+}
+
+.hit-stat-sub.good {
+  color: #34d399;
+}
+
+.hit-card-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-3);
 }
 
 @media (max-width: 1380px) {
